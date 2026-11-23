@@ -28,7 +28,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const stored = localStorage.getItem(USER_STORAGE_KEY);
       if (stored) {
-        setUser(JSON.parse(stored));
+        const parsed = JSON.parse(stored);
+        if (parsed?.role === 'admin') setUser(parsed);
+        else localStorage.removeItem(USER_STORAGE_KEY);
       }
     } catch (e) {
       console.error('Error loading stored user', e);
@@ -37,51 +39,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Chỉ admin mới được đăng nhập (số điện thoại + mật khẩu)
   const login = (phone: string, password?: string, name?: string) => {
     const cleanPhone = phone.trim().replace(/\s+/g, '');
-    const isAdminPhone = ADMIN_PHONES.includes(cleanPhone);
 
-    if (isAdminPhone) {
-      // Xác thực mật khẩu admin
-      if (!password) {
-        return { success: false, message: 'Vui lòng nhập mật khẩu' };
-      }
-      // Hỗ trợ mật khẩu mặc định hoặc mật khẩu được lưu tuỳ biến
-      const storedAdminPass = typeof window !== 'undefined' 
-        ? localStorage.getItem('cloud_order_admin_pwd') || DEFAULT_ADMIN_PASSWORD 
-        : DEFAULT_ADMIN_PASSWORD;
-
-      if (password !== storedAdminPass && password !== 'admin123' && password !== '123456') {
-        return { success: false, message: 'Mật khẩu không chính xác!' };
-      }
-
-      const adminUser: UserProfile = {
-        phone: cleanPhone,
-        role: 'admin',
-        name: name?.trim() || (cleanPhone === '0344846865' ? 'Quản trị viên 1' : 'Quản trị viên 2'),
-        loginAt: new Date().toISOString(),
-      };
-
-      setUser(adminUser);
-      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(adminUser));
-      setIsLoginModalOpen(false);
-      return { success: true };
+    if (!ADMIN_PHONES.includes(cleanPhone)) {
+      return { success: false, message: 'Chỉ tài khoản admin mới được đăng nhập' };
+    }
+    if (!password) {
+      return { success: false, message: 'Vui lòng nhập mật khẩu' };
     }
 
-    // Tài khoản người dùng thường (khách hàng hoặc nhân viên order)
-    if (!cleanPhone || cleanPhone.length < 8) {
-      return { success: false, message: 'Số điện thoại không hợp lệ (tối thiểu 8 chữ số)' };
+    const storedAdminPass = typeof window !== 'undefined'
+      ? localStorage.getItem('cloud_order_admin_pwd') || DEFAULT_ADMIN_PASSWORD
+      : DEFAULT_ADMIN_PASSWORD;
+
+    if (password !== storedAdminPass) {
+      return { success: false, message: 'Mật khẩu không chính xác!' };
     }
 
-    const regularUser: UserProfile = {
+    const adminUser: UserProfile = {
       phone: cleanPhone,
-      role: 'user',
-      name: name?.trim() || `Khách (${cleanPhone.slice(-4)})`,
+      role: 'admin',
+      name: name?.trim() || (cleanPhone === '0344846865' ? 'Quản trị viên 1' : 'Quản trị viên 2'),
       loginAt: new Date().toISOString(),
     };
 
-    setUser(regularUser);
-    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(regularUser));
+    setUser(adminUser);
+    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(adminUser));
     setIsLoginModalOpen(false);
     return { success: true };
   };

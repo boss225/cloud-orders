@@ -1,6 +1,6 @@
 # Cloud Order - Daily Food Order Sheet (Mô phỏng Sổ Tay Ô Ly)
 
-Hệ thống ghi nhận và quản lý đơn đặt món ăn hàng ngày được thiết kế chuyên biệt dựa trên mẫu sổ tay thực tế, tích hợp Next.js, Tailwind CSS và IndexedDB (lưu trữ cục bộ).
+Hệ thống ghi nhận và quản lý đơn đặt món ăn hàng ngày được thiết kế chuyên biệt dựa trên mẫu sổ tay thực tế, tích hợp Next.js, Tailwind CSS và Firebase Firestore.
 
 ## 🌟 Tính Năng Nổi Bật
 
@@ -16,7 +16,7 @@ Hệ thống ghi nhận và quản lý đơn đặt món ăn hàng ngày đượ
    - Thêm món mới vào danh mục với Đơn giá và Tên viết tắt.
    - Chỉnh sửa hoặc xoá món ăn.
 
-4. **Lưu trữ cục bộ:** Toàn bộ dữ liệu lưu bằng IndexedDB trên máy (không cần mạng, không dùng cloud).
+4. **Lưu trữ Firebase Firestore:** Toàn bộ dữ liệu lưu trên Firebase, đồng bộ realtime ở mọi trình duyệt/thiết bị. Chỉ tải dữ liệu sau khi đăng nhập admin.
 
 5. **Tổng hợp Bếp & Gửi Zalo:**
    - Nút **Tổng Hợp Bếp** tính toán số lượng từng món, tạm tính doanh thu, tổng hợp ghi chú thêm (+ Pizza, 6 cái dẻo...).

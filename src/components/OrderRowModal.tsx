@@ -4,7 +4,14 @@ import React, { useState, useEffect } from "react";
 import { useOrder } from "@/context/OrderContext";
 import { useAuth } from "@/context/AuthContext";
 import { Dish, OrderRow, MenuSession } from "@/types";
-import { formatCurrency } from "@/lib/utils";
+import {
+  formatCurrency,
+  roundQuantity,
+  formatQuantity,
+  isValidQuantityDraft,
+  parseQuantityInput,
+  normalizeOrderItems,
+} from "@/lib/utils";
 import {
   X,
   Plus,
@@ -23,14 +30,21 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   editingRow?: OrderRow | null;
+  onOrderCreated?: (order: OrderRow) => void;
 }
 
-export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
+export default function OrderRowModal({
+  isOpen,
+  onClose,
+  editingRow,
+  onOrderCreated,
+}: Props) {
   const {
     dailySheet,
     dishes,
     activeDishes,
     selectedSession,
+    setSelectedSession,
     addOrderRow,
     updateOrderRow,
   } = useOrder();
@@ -43,6 +57,7 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
   const [customerName, setCustomerName] = useState("");
   const [extraNote, setExtraNote] = useState("");
   const [items, setItems] = useState<Record<string, number>>({});
+  const [rawQtyInputs, setRawQtyInputs] = useState<Record<string, string>>({});
   const [isDelivered, setIsDelivered] = useState(false);
   const [isApartmentPickerOpen, setIsApartmentPickerOpen] = useState(false);
 
@@ -52,7 +67,8 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
       setRoomOrAddress(editingRow.roomOrAddress || "");
       setCustomerName(editingRow.customerName || "");
       setExtraNote(editingRow.extraNote || "");
-      setItems(editingRow.items || {});
+      setItems(normalizeOrderItems(editingRow.items));
+      setRawQtyInputs({});
       setIsDelivered(!!editingRow.isDelivered);
     } else {
       setSession(selectedSession);
@@ -60,6 +76,7 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
       setCustomerName("");
       setExtraNote("");
       setItems({});
+      setRawQtyInputs({});
       setIsDelivered(false);
     }
   }, [editingRow, isOpen, selectedSession]);
@@ -81,14 +98,46 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
 
   const handleQtyChange = (dishId: string, delta: number) => {
     const current = items[dishId] || 0;
-    const next = Math.max(0, current + delta);
+    const next = roundQuantity(Math.max(0, current + delta));
     setItems((prev) => {
       const copy = { ...prev };
-      if (next === 0) {
+      if (next <= 0) {
         delete copy[dishId];
       } else {
         copy[dishId] = next;
       }
+      return copy;
+    });
+    setRawQtyInputs((prev) => {
+      if (!(dishId in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[dishId];
+      return copy;
+    });
+  };
+
+  const handleQtyInputChange = (dishId: string, rawValue: string) => {
+    if (!isValidQuantityDraft(rawValue)) return;
+    setRawQtyInputs((prev) => ({ ...prev, [dishId]: rawValue }));
+    const parsed = parseQuantityInput(rawValue);
+    if (parsed !== null) {
+      setItems((prev) => {
+        const copy = { ...prev };
+        if (parsed <= 0) {
+          delete copy[dishId];
+        } else {
+          copy[dishId] = parsed;
+        }
+        return copy;
+      });
+    }
+  };
+
+  const handleQtyInputBlur = (dishId: string) => {
+    setRawQtyInputs((prev) => {
+      if (!(dishId in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[dishId];
       return copy;
     });
   };
@@ -97,17 +146,15 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
     handleQtyChange(dishId, 1);
   };
 
-  const totalItemsSelected = Object.values(items).reduce(
-    (sum, val) => sum + (val || 0),
-    0,
+  const totalItemsSelected = roundQuantity(
+    Object.values(items).reduce((sum, val) => sum + (val || 0), 0),
   );
   const dishPriceMap = new Map((dishes || []).map((d) => [d.id, d.price || 0]));
-  const totalPriceSelected = Object.entries(items).reduce(
-    (sum, [dishId, qty]) => {
+  const totalPriceSelected = Math.round(
+    Object.entries(items).reduce((sum, [dishId, qty]) => {
       const p = dishPriceMap.get(dishId) || 0;
       return sum + p * (qty || 0);
-    },
-    0,
+    }, 0),
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -128,7 +175,7 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
       roomOrAddress: roomOrAddress.trim(),
       customerName: customerName.trim(),
       extraNote: extraNote.trim(),
-      items,
+      items: normalizeOrderItems(items),
       status: isDelivered ? "delivered" : "pending",
       isDelivered,
     };
@@ -136,7 +183,13 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
     if (editingRow) {
       updateOrderRow(editingRow.id, payload);
     } else {
-      addOrderRow(payload);
+      const createdOrder = addOrderRow(payload);
+      if (createdOrder) {
+        if (createdOrder.session && createdOrder.session !== selectedSession) {
+          setSelectedSession(createdOrder.session);
+        }
+        onOrderCreated?.(createdOrder);
+      }
     }
 
     onClose();
@@ -172,7 +225,7 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
                 <p className="text-xs text-white/80 font-medium">
                   Menu {isMorning ? "Sáng" : "Chiều"} &bull; Đã chọn:{" "}
                   <span className="font-bold underline text-white">
-                    {totalItemsSelected} phần
+                    {formatQuantity(totalItemsSelected)} phần
                   </span>
                 </p>
               </div>
@@ -290,7 +343,7 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
                     </span>
                   </label>
                   <span className="text-[11px] text-orange-700 font-bold bg-orange-100/70 px-2.5 py-0.5 rounded-lg border border-orange-300">
-                    Chạm thẻ để +1 phần
+                    Chạm thẻ +1 &bull; Nhập lẻ vd: 0.5
                   </span>
                 </div>
 
@@ -305,6 +358,12 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
                     {modalDishes.map((dish) => {
                       const qty = items[dish.id] || 0;
                       const isSelected = qty > 0;
+                      const inputValue =
+                        rawQtyInputs[dish.id] !== undefined
+                          ? rawQtyInputs[dish.id]
+                          : qty > 0
+                            ? formatQuantity(qty)
+                            : "";
 
                       return (
                         <div
@@ -318,9 +377,9 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
                               : "bg-white border-slate-200 hover:border-orange-300"
                           }`}
                         >
-                          {/* Top: Short Name & Count Badge */}
-                          <div className="flex items-start justify-between gap-1 mb-1.5">
-                            <div>
+                          {/* Top: Short Name & Editable Quantity Input */}
+                          <div className="flex items-start justify-between gap-1.5 mb-1.5">
+                            <div className="min-w-0">
                               <span
                                 className={`text-xl font-black block tracking-tight ${
                                   isSelected
@@ -337,19 +396,37 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
                               </span>
                             </div>
 
-                            {/* Quantity Badge */}
-                            {isSelected && (
-                              <span
-                                className={`w-8 h-8 rounded-xl text-white font-black text-base flex items-center justify-center shadow-md animate-scaleIn ${
-                                  isMorning ? "bg-orange-600" : "bg-indigo-600"
-                                }`}
-                              >
-                                {qty}
-                              </span>
-                            )}
+                            {/* Editable Float Quantity Input */}
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              name={`qty-${dish.id}`}
+                              aria-label={`Số lượng ${dish.name}`}
+                              autoComplete="off"
+                              autoCorrect="off"
+                              autoCapitalize="none"
+                              spellCheck={false}
+                              enterKeyHint="done"
+                              value={inputValue}
+                              placeholder="0"
+                              onClick={(e) => e.stopPropagation()}
+                              onFocus={(e) => e.target.select()}
+                              onChange={(e) =>
+                                handleQtyInputChange(dish.id, e.target.value)
+                              }
+                              onBlur={() => handleQtyInputBlur(dish.id)}
+                              className={`shrink-0 w-14 h-8 px-1.5 rounded-xl text-center font-black text-base transition outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
+                                isSelected
+                                  ? isMorning
+                                    ? "bg-orange-600 text-white placeholder:text-orange-200 shadow-md focus-visible:ring-orange-500"
+                                    : "bg-indigo-600 text-white placeholder:text-indigo-200 shadow-md focus-visible:ring-indigo-500"
+                                  : "bg-slate-50 border border-slate-300 text-slate-800 placeholder:text-slate-400 hover:border-orange-400 focus:bg-white focus:border-orange-500 focus-visible:ring-orange-400"
+                              }`}
+                              title="Nhập số lượng (hỗ trợ số thập phân, ví dụ 0.5)"
+                            />
                           </div>
 
-                          {/* Bottom: Only +/- buttons */}
+                          {/* Bottom: Price & +/- buttons */}
                           <div
                             className="flex items-center justify-between pt-1 border-t border-slate-200/60 mt-1"
                             onClick={(e) => e.stopPropagation()}
@@ -361,6 +438,7 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
+                                aria-label={`Giảm 1 ${dish.name}`}
                                 onClick={() => handleQtyChange(dish.id, -1)}
                                 disabled={qty === 0}
                                 className={`w-8 h-8 rounded-xl flex items-center justify-center font-black transition ${
@@ -374,6 +452,7 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
 
                               <button
                                 type="button"
+                                aria-label={`Tăng 1 ${dish.name}`}
                                 onClick={() => handleQtyChange(dish.id, 1)}
                                 className={`w-8 h-8 rounded-xl text-white flex items-center justify-center font-black shadow-xs transition active:scale-95 ${
                                   isMorning
@@ -457,7 +536,7 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
               <button
                 type="submit"
                 disabled={!isAdmin}
-                className={`w-full py-4 px-6 rounded-2xl text-white font-black text-base shadow-lg transition-all flex items-center justify-center gap-2 ${
+                className={`w-full py-4 px-6 rounded-2xl text-white font-black text-sm shadow-lg transition-all flex items-center justify-center gap-2 ${
                   !isAdmin
                     ? "bg-slate-300 text-slate-500 cursor-not-allowed opacity-60 shadow-none"
                     : isMorning
@@ -465,13 +544,12 @@ export default function OrderRowModal({ isOpen, onClose, editingRow }: Props) {
                       : "bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 active:scale-[0.99] shadow-indigo-600/30"
                 }`}
               >
-                <Save className="w-5 h-5 stroke-[2.5]" />
                 <span>
                   {editingRow
-                    ? `LƯU THAY ĐỔI (${isMorning ? "CA SÁNG" : "CA CHIỀU"})`
-                    : `TẠO ĐƠN ${isMorning ? "CA SÁNG" : "CA CHIỀU"} NGAY`}
+                    ? `LƯU (${isMorning ? "SÁNG" : "CHIỀU"})`
+                    : `TẠO ĐƠN ${isMorning ? "SÁNG" : "CHIỀU"}`}
                   {totalItemsSelected > 0
-                    ? ` (${totalItemsSelected} món • ${formatCurrency(totalPriceSelected)})`
+                    ? ` (${formatQuantity(totalItemsSelected)} món • ${formatCurrency(totalPriceSelected)})`
                     : ""}
                 </span>
               </button>

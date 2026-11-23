@@ -2,7 +2,13 @@
 
 import React, { useState } from 'react';
 import { useOrder } from '@/context/OrderContext';
-import { formatDateVN, formatCurrency, generateKitchenSummary } from '@/lib/utils';
+import {
+  formatDateVN,
+  formatCurrency,
+  generateKitchenSummary,
+  roundQuantity,
+  formatQuantity,
+} from '@/lib/utils';
 import { ChefHat, Copy, Check, X, Printer, Sparkles, Sun, Moon, CalendarRange } from 'lucide-react';
 import { MenuSession } from '@/types';
 
@@ -46,12 +52,13 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
 
   relevantOrders.forEach(order => {
     Object.entries(order.items).forEach(([dishId, qty]) => {
-      if (qty > 0) {
-        dishTotals[dishId] = (dishTotals[dishId] || 0) + qty;
-        totalItemsCount += qty;
+      const cleanQty = roundQuantity(Number(qty));
+      if (cleanQty > 0) {
+        dishTotals[dishId] = roundQuantity((dishTotals[dishId] || 0) + cleanQty);
+        totalItemsCount = roundQuantity(totalItemsCount + cleanQty);
         const d = dishMap.get(dishId);
         if (d) {
-          estimatedTotalRevenue += qty * (d.price || 0);
+          estimatedTotalRevenue += cleanQty * (d.price || 0);
         }
       }
     });
@@ -174,7 +181,7 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
               <span className={`text-2xl font-black ${
                 activeTab === 'afternoon' ? 'text-indigo-900' : 'text-amber-900'
               }`}>
-                {totalItemsCount}
+                {formatQuantity(totalItemsCount)}
               </span>
             </div>
 
@@ -186,7 +193,7 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
             <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-center">
               <span className="block text-xs text-emerald-700 font-medium">Tạm tính tiền</span>
               <span className="text-lg font-black text-emerald-900 truncate block">
-                {formatCurrency(estimatedTotalRevenue)}
+                {formatCurrency(Math.round(estimatedTotalRevenue))}
               </span>
             </div>
           </div>
@@ -226,7 +233,7 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
                           ? activeTab === 'afternoon' ? 'bg-indigo-600 text-white' : 'bg-orange-500 text-white'
                           : 'bg-slate-200 text-slate-500'
                       }`}>
-                        {count}
+                        {formatQuantity(count)}
                       </div>
                     </div>
                   );

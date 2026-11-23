@@ -1,11 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useOrder } from '@/context/OrderContext';
 import { useAuth } from '@/context/AuthContext';
 import { Dish, OrderRow } from '@/types';
-import { formatCurrency } from '@/lib/utils';
+import {
+  formatCurrency,
+  roundQuantity,
+  formatQuantity,
+  isValidQuantityDraft,
+  parseQuantityInput,
+} from '@/lib/utils';
 import { 
   Check, 
   Trash2, 
@@ -23,9 +29,145 @@ import {
 interface Props {
   onEditRow: (row: OrderRow) => void;
   onAddNew: () => void;
+  scrollToOrderId?: string | null;
+  onScrolledToOrder?: () => void;
 }
 
-export default function OrderSheetTable({ onEditRow }: Props) {
+interface EditableQuantityCellProps {
+  orderId: string;
+  dish: Dish;
+  qty: number;
+  isAdmin: boolean;
+  isLoggedIn: boolean;
+  onChangeQty: (rowId: string, dishId: string, qty: number) => void;
+  onRequireLogin: () => void;
+}
+
+function EditableQuantityCell({
+  orderId,
+  dish,
+  qty,
+  isAdmin,
+  isLoggedIn,
+  onChangeQty,
+  onRequireLogin,
+}: EditableQuantityCellProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const displayQty = formatQuantity(qty);
+
+  const commitDraft = (rawValue: string) => {
+    const parsed = parseQuantityInput(rawValue);
+    setDraft(null);
+    if (parsed !== null && parsed !== roundQuantity(qty)) {
+      onChangeQty(orderId, dish.id, parsed);
+    }
+  };
+
+  return (
+    <td className="py-1 px-0.5 text-center border-r border-slate-200 relative group/cell select-none">
+      {/* Trạng thái bình thường: hiển thị số to hoặc dấu chấm (ẨN ĐI KHI HOVER HOẶC FOCUS) */}
+      <div className="relative py-1 flex items-center justify-center min-h-[34px] group-hover/cell:hidden group-focus-within/cell:hidden">
+        {qty > 0 ? (
+          <span className="text-base sm:text-lg font-black text-red-700">
+            {displayQty}
+          </span>
+        ) : (
+          <span className="text-slate-300 text-xs">•</span>
+        )}
+      </div>
+
+      {/* Trạng thái khi Rê chuột / Focus: CHỈ KÍCH HOẠT KHI LÀ ADMIN */}
+      {isAdmin ? (
+        <div
+          className="absolute inset-0 bg-white rounded hidden group-hover/cell:flex group-focus-within/cell:flex flex-col items-center justify-center p-0.5 shadow-xs border border-orange-200 z-10 animate-fadeIn"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Ô nhập trực tiếp số lượng (hỗ trợ số thập phân như 0.5) */}
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label={`Số lượng ${dish.name}`}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            enterKeyHint="done"
+            value={draft !== null ? draft : displayQty}
+            onFocus={(e) => {
+              setDraft(qty > 0 ? displayQty : '');
+              e.target.select();
+            }}
+            onChange={(e) => {
+              if (!isValidQuantityDraft(e.target.value)) return;
+              setDraft(e.target.value);
+            }}
+            onBlur={(e) => commitDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                setDraft(null);
+                e.currentTarget.blur();
+              }
+            }}
+            className="w-12 h-5 sm:h-4 text-center text-base sm:text-xs font-black text-red-700 leading-tight bg-orange-50/70 rounded border border-orange-200 focus:border-orange-500 focus:bg-white outline-none focus-visible:ring-1 focus-visible:ring-orange-500"
+            title="Nhập số lượng (vd: 0.5)"
+          />
+
+          {/* Hai nút trừ và cộng */}
+          <div className="flex items-center gap-1 mt-0.5">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setDraft(null);
+                onChangeQty(orderId, dish.id, roundQuantity(Math.max(0, qty - 1)));
+              }}
+              disabled={qty === 0}
+              className={`w-5 h-4 rounded flex items-center justify-center font-black text-xs transition active:scale-90 ${
+                qty > 0
+                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-800'
+                  : 'bg-slate-50 text-slate-300 cursor-not-allowed'
+              }`}
+              title="Giảm 1"
+              aria-label={`Giảm 1 ${dish.name}`}
+            >
+              -
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setDraft(null);
+                onChangeQty(orderId, dish.id, roundQuantity(qty + 1));
+              }}
+              className="w-5 h-4 rounded bg-orange-500 hover:bg-orange-600 active:scale-90 text-white font-black text-xs flex items-center justify-center transition shadow-xs"
+              title="Tăng 1"
+              aria-label={`Tăng 1 ${dish.name}`}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          onClick={onRequireLogin}
+          className="absolute inset-0 bg-slate-50/95 rounded hidden group-hover/cell:flex items-center justify-center p-0.5 shadow-xs border border-slate-200 z-10 cursor-pointer"
+          title={!isLoggedIn ? 'Bấm để đăng nhập Admin' : 'Chỉ tài khoản Admin mới có quyền cộng/trừ món'}
+        >
+          <Lock className="w-3.5 h-3.5 text-slate-400" />
+        </div>
+      )}
+    </td>
+  );
+}
+
+export default function OrderSheetTable({
+  onEditRow,
+  scrollToOrderId,
+  onScrolledToOrder,
+}: Props) {
   const { 
     dailySheet, 
     activeDishes, 
@@ -41,15 +183,7 @@ export default function OrderSheetTable({ onEditRow }: Props) {
 
   const { isLoggedIn, isAdmin, openLoginModal } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
-
-  if (!dailySheet) {
-    return (
-      <div className="py-16 text-center text-slate-400 bg-white rounded-2xl border border-slate-200">
-        <div className="inline-block w-8 h-8 border-4 border-orange-500 border-t-transparent rounded-full animate-spin mb-2"></div>
-        <p className="text-xs font-bold text-slate-600">Đang tải dữ liệu Sheet Order...</p>
-      </div>
-    );
-  }
+  const tableContainerRef = useRef<HTMLDivElement>(null);
 
   // Lọc danh sách đơn thuộc ca hiện tại
   const filteredOrders = sessionOrders.filter(order => {
@@ -63,6 +197,56 @@ export default function OrderSheetTable({ onEditRow }: Props) {
     );
   });
 
+  const hasTargetInSession = Boolean(
+    scrollToOrderId && sessionOrders.some(order => order.id === scrollToOrderId)
+  );
+  const hasTargetInFiltered = Boolean(
+    scrollToOrderId && filteredOrders.some(order => order.id === scrollToOrderId)
+  );
+
+  // Tự động cuộn xuống cuối bảng sau khi tạo đơn mới thành công
+  useEffect(() => {
+    if (!scrollToOrderId || !hasTargetInSession) return;
+
+    if (!hasTargetInFiltered) {
+      if (searchTerm) {
+        setSearchTerm('');
+      }
+      return;
+    }
+
+    const frameId = window.requestAnimationFrame(() => {
+      const container = tableContainerRef.current;
+      if (container) {
+        const prefersReducedMotion = window.matchMedia(
+          '(prefers-reduced-motion: reduce)'
+        ).matches;
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        });
+      }
+      onScrolledToOrder?.();
+    });
+
+    return () => window.cancelAnimationFrame(frameId);
+  }, [
+    scrollToOrderId,
+    hasTargetInSession,
+    hasTargetInFiltered,
+    searchTerm,
+    onScrolledToOrder,
+  ]);
+
+  if (!dailySheet) {
+    return (
+      <div className="py-16 text-center text-slate-400 bg-white rounded-2xl border border-slate-200">
+        <div className="inline-block w-8 h-8 border-4 border-orange-500 border-t-transparent rounded-full animate-spin mb-2"></div>
+        <p className="text-xs font-bold text-slate-600">Đang tải dữ liệu Sheet Order...</p>
+      </div>
+    );
+  }
+
   // Tính tổng số lượng từng cột cho ca hiện tại
   const columnTotals: Record<string, number> = {};
   activeDishes.forEach(d => {
@@ -71,8 +255,9 @@ export default function OrderSheetTable({ onEditRow }: Props) {
 
   sessionOrders.forEach(order => {
     Object.entries(order.items).forEach(([dishId, qty]) => {
-      if (qty > 0 && columnTotals[dishId] !== undefined) {
-        columnTotals[dishId] += qty;
+      const cleanQty = roundQuantity(Number(qty));
+      if (cleanQty > 0 && columnTotals[dishId] !== undefined) {
+        columnTotals[dishId] = roundQuantity(columnTotals[dishId] + cleanQty);
       }
     });
   });
@@ -164,6 +349,7 @@ export default function OrderSheetTable({ onEditRow }: Props) {
 
       {/* Main Table Container */}
       <div 
+        ref={tableContainerRef}
         className="relative flex-1 min-h-0 overflow-auto rounded-2xl border border-slate-300 bg-white shadow-sm"
         style={{
           height: 'calc(100dvh - 54px - 50px - 40px)',
@@ -280,71 +466,19 @@ export default function OrderSheetTable({ onEditRow }: Props) {
                       </div>
                     </td>
 
-                    {/* Food Quantity Cells: Hover hiển thị con số nhỏ ở trên + hai nút - và + */}
-                    {activeDishes.map((dish) => {
-                      const qty = order.items[dish.id] || 0;
-
-                      return (
-                        <td 
-                          key={dish.id} 
-                          className="py-1 px-0.5 text-center border-r border-slate-200 relative group/cell select-none"
-                        >
-                          {/* Trạng thái bình thường: hiển thị số to hoặc dấu chấm (ẨN ĐI KHI HOVER) */}
-                          <div className="relative py-1 flex items-center justify-center min-h-[34px] group-hover/cell:hidden">
-                            {qty > 0 ? (
-                              <span className="text-base sm:text-lg font-black text-red-700">
-                                {qty}
-                              </span>
-                            ) : (
-                              <span className="text-slate-300 text-xs">•</span>
-                            )}
-                          </div>
-
-                          {/* Trạng thái khi Rê chuột / Hover: CHỈ KÍCH HOẠT KHI LÀ ADMIN */}
-                          {isAdmin ? (
-                            <div className="absolute inset-0 bg-white rounded hidden group-hover/cell:flex flex-col items-center justify-center p-0.5 shadow-xs border border-orange-200 z-10 animate-fadeIn">
-                              {/* Con số nhỏ ở trên để người dùng dễ dàng nhìn thấy thay đổi */}
-                              <span className="text-[12px] font-black text-red-700 leading-tight">
-                                {qty}
-                              </span>
-
-                              {/* Hai nút trừ và cộng */}
-                              <div className="flex items-center gap-1 mt-0.5" onClick={(e) => e.stopPropagation()}>
-                                <button
-                                  type="button"
-                                  onClick={() => quickChangeCell(order.id, dish.id, Math.max(0, qty - 1))}
-                                  disabled={qty === 0}
-                                  className={`w-5 h-5 rounded flex items-center justify-center font-black text-xs transition active:scale-90 ${
-                                    qty > 0 
-                                      ? 'bg-slate-100 hover:bg-slate-200 text-slate-800' 
-                                      : 'bg-slate-50 text-slate-300 cursor-not-allowed'
-                                  }`}
-                                  title="Giảm 1"
-                                >
-                                  -
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => quickChangeCell(order.id, dish.id, qty + 1)}
-                                  className="w-5 h-5 rounded bg-orange-500 hover:bg-orange-600 active:scale-90 text-white font-black text-xs flex items-center justify-center transition shadow-xs"
-                                  title="Tăng 1"
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div 
-                              onClick={openLoginModal}
-                              className="absolute inset-0 bg-slate-50/95 rounded hidden group-hover/cell:flex items-center justify-center p-0.5 shadow-xs border border-slate-200 z-10 cursor-pointer"
-                              title={!isLoggedIn ? 'Bấm để đăng nhập Admin' : 'Chỉ tài khoản Admin mới có quyền cộng/trừ món'}
-                            >
-                              <Lock className="w-3.5 h-3.5 text-slate-400" />
-                            </div>
-                          )}
-                        </td>
-                      );
-                    })}
+                    {/* Food Quantity Cells: Hover/Focus hiển thị ô nhập số thập phân + hai nút - và + */}
+                    {activeDishes.map((dish) => (
+                      <EditableQuantityCell
+                        key={dish.id}
+                        orderId={order.id}
+                        dish={dish}
+                        qty={order.items[dish.id] || 0}
+                        isAdmin={isAdmin}
+                        isLoggedIn={isLoggedIn}
+                        onChangeQty={quickChangeCell}
+                        onRequireLogin={openLoginModal}
+                      />
+                    ))}
 
                     {/* NOTE Column */}
                     <td className="py-1.5 px-2.5 border-r border-slate-200">
@@ -442,7 +576,7 @@ export default function OrderSheetTable({ onEditRow }: Props) {
                         ? (isMorning ? 'bg-orange-600 text-white shadow-xs' : 'bg-indigo-600 text-white shadow-xs')
                         : 'text-slate-400'
                     }`}>
-                      {total}
+                      {formatQuantity(total)}
                     </span>
                   </td>
                 );

@@ -14,6 +14,43 @@ export function formatCurrency(amount: number): string {
   }).format(amount);
 }
 
+export function roundQuantity(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.round(value * 1000) / 1000;
+}
+
+export function formatQuantity(value: number): string {
+  return String(roundQuantity(value));
+}
+
+export function isValidQuantityDraft(raw: string): boolean {
+  return /^\d*[.,]?\d*$/.test(raw.trim());
+}
+
+export function parseQuantityInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return 0;
+  const normalized = trimmed.replace(',', '.');
+  if (!/^\d*\.?\d*$/.test(normalized) || normalized === '.') return null;
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  return roundQuantity(parsed);
+}
+
+export function normalizeOrderItems(
+  items?: Record<string, number>
+): Record<string, number> {
+  const normalized: Record<string, number> = {};
+  if (!items) return normalized;
+  Object.entries(items).forEach(([dishId, qty]) => {
+    const cleanQty = roundQuantity(Number(qty));
+    if (cleanQty > 0) {
+      normalized[dishId] = cleanQty;
+    }
+  });
+  return normalized;
+}
+
 export function getTodayString(): string {
   try {
     return new Intl.DateTimeFormat('en-CA', {
@@ -84,8 +121,9 @@ export function generateKitchenSummary(
 
   relevantOrders.forEach(order => {
     Object.entries(order.items).forEach(([dishId, qty]) => {
-      if (qty > 0) {
-        totals[dishId] = (totals[dishId] || 0) + qty;
+      const cleanQty = roundQuantity(Number(qty));
+      if (cleanQty > 0) {
+        totals[dishId] = roundQuantity((totals[dishId] || 0) + cleanQty);
       }
     });
     if (order.extraNote && order.extraNote.trim()) {
@@ -107,15 +145,15 @@ export function generateKitchenSummary(
   let totalDishesCount = 0;
   relevantDishIds.forEach(id => {
     const dish = dishMap.get(id);
-    const count = totals[id] || 0;
+    const count = roundQuantity(totals[id] || 0);
     if (count > 0 && dish) {
-      text += `👉 ${dish.shortName} (${dish.name}): ${count} phần\n`;
-      totalDishesCount += count;
+      text += `👉 ${dish.shortName} (${dish.name}): ${formatQuantity(count)} phần\n`;
+      totalDishesCount = roundQuantity(totalDishesCount + count);
     }
   });
 
   text += `--------------------------------------\n`;
-  text += `🔢 Tổng số phần món: ${totalDishesCount}\n`;
+  text += `🔢 Tổng số phần món: ${formatQuantity(totalDishesCount)}\n`;
   text += `👥 Tổng số đơn khách: ${relevantOrders.length} đơn\n`;
 
   if (extraNotes.length > 0) {
@@ -124,4 +162,9 @@ export function generateKitchenSummary(
   }
 
   return text;
+}
+
+// Đơn mẫu cũ có id dạng row-1..row-99 (đơn thật có dạng row-<timestamp>-xxxx)
+export function isSampleOrderId(id?: string): boolean {
+  return !!id && /^row-\d{1,2}$/.test(id);
 }

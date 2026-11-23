@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useOrder } from '@/context/OrderContext';
 import OrderSheetTable from '@/components/OrderSheetTable';
@@ -13,6 +13,15 @@ export default function HomePage() {
   const { selectedSession } = useOrder();
   const [isRowModalOpen, setIsRowModalOpen] = useState(false);
   const [editingRow, setEditingRow] = useState<OrderRow | null>(null);
+  const [pendingScrollOrderId, setPendingScrollOrderId] = useState<string | null>(null);
+
+  const handleOrderCreated = useCallback((order: OrderRow) => {
+    setPendingScrollOrderId(order.id);
+  }, []);
+
+  const handleScrolledToOrder = useCallback(() => {
+    setPendingScrollOrderId(null);
+  }, []);
 
   const handleEditRow = (row: OrderRow) => {
     if (!isAdmin) {
@@ -40,6 +49,8 @@ export default function HomePage() {
       <OrderSheetTable
         onEditRow={handleEditRow}
         onAddNew={handleAddNew}
+        scrollToOrderId={pendingScrollOrderId}
+        onScrolledToOrder={handleScrolledToOrder}
       />
 
       {/* Floating Action Button (FAB) at bottom-right for iPad quick order */}
@@ -47,7 +58,7 @@ export default function HomePage() {
         <button
           onClick={handleAddNew}
           disabled={!isAdmin}
-          className={`group flex items-center gap-2 px-5 py-3.5 sm:px-6 sm:py-4 rounded-full font-black text-sm sm:text-base transition-all ${
+          className={`group flex items-center gap-2 px-3.5 py-3.5 sm:px-6 sm:py-4 rounded-full font-black text-sm sm:text-base transition-all ${
             !isAdmin
               ? 'bg-slate-300 text-slate-500 cursor-not-allowed opacity-50 shadow-none'
               : isMorning
@@ -59,7 +70,7 @@ export default function HomePage() {
           <div className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center">
             {isAdmin ? <Plus className="w-4 h-4 stroke-[3]" /> : <Lock className="w-3.5 h-3.5" />}
           </div>
-          <span className="tracking-wide">
+          <span className="hidden sm:inline tracking-wide">
             {isAdmin ? (isMorning ? 'Tạo Đơn Sáng' : 'Tạo Đơn Chiều') : 'Chỉ Xem'}
           </span>
         </button>
@@ -70,6 +81,7 @@ export default function HomePage() {
         isOpen={isRowModalOpen}
         onClose={() => setIsRowModalOpen(false)}
         editingRow={editingRow}
+        onOrderCreated={handleOrderCreated}
       />
     </div>
   );

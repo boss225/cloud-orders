@@ -4,19 +4,14 @@ import React, { useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { AuthProvider } from '@/context/AuthContext';
 import { OrderProvider } from '@/context/OrderContext';
+import AuthGate from '@/components/AuthGate';
 import Navbar from '@/components/Navbar';
 import LoginModal from '@/components/LoginModal';
-import { requestPersistentStorage } from '@/lib/indexedDBService';
 import KitchenSummaryModal from '@/components/KitchenSummaryModal';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [isKitchenSummaryOpen, setIsKitchenSummaryOpen] = useState(false);
-
-  // Xin quyền lưu trữ bền vững để IndexedDB không bị xóa khi dọn app/PWA
-  React.useEffect(() => {
-    requestPersistentStorage();
-  }, []);
 
   // Đăng ký Service Worker cho PWA (chỉ kích hoạt ở production, tự hủy ở localhost dev)
   React.useEffect(() => {
@@ -52,7 +47,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           />
 
           <main className={`flex-1 flex flex-col min-h-0 ${isHome ? 'overflow-hidden pb-2.5' : 'pb-16'}`}>
-            {children}
+            <AuthGate>{children}</AuthGate>
           </main>
 
           {/* Chỉ hiển thị footer ở các trang phụ */}

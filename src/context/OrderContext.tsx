@@ -2,17 +2,23 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { DailySheet, Dish, OrderRow, MenuSession } from '@/types';
-import { 
-  getStoredDishes, 
-  saveStoredDishes, 
-  getDailySheetFromDB, 
-  saveDailySheetToDB, 
-  getActiveSalesDays,
-  deleteDailySheetFromDB,
-  cleanAllSampleOrdersFromDB,
-  isSampleOrderId 
-} from '@/lib/indexedDBService';
-import { getTodayString, getCurrentHourVN } from '@/lib/utils';
+import {
+  pushDailySheetToFirestore,
+  pushDishesToFirestore,
+  subscribeDishes,
+  subscribeDailySheet,
+  subscribeAllSheets,
+  deleteDailySheetFromFirestore,
+} from '@/lib/firestoreSync';
+import { getFirebaseInstance } from '@/lib/firebase';
+import { useAuth } from '@/context/AuthContext';
+import {
+  getTodayString,
+  getCurrentHourVN,
+  isSampleOrderId,
+  roundQuantity,
+  normalizeOrderItems,
+} from '@/lib/utils';
 import { INITIAL_DISHES, INITIAL_ORDERS } from '@/lib/mockData';
 
 export interface ActiveSalesDayInfo {
@@ -39,8 +45,9 @@ interface OrderContextType {
   isLoading: boolean;
   activeSalesDays: ActiveSalesDayInfo[];
   savedDaysCount: number;
+  isFirebaseConfigured: boolean;
   // Order actions
-  addOrderRow: (data: Partial<OrderRow>) => void;
+  addOrderRow: (data: Partial<OrderRow>) => OrderRow | null;
   updateOrderRow: (rowId: string, updates: Partial<OrderRow>) => void;
   deleteOrderRow: (rowId: string) => void;
   quickChangeCell: (rowId: string, dishId: string, qty: number) => void;
@@ -71,65 +78,95 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const [dishes, setDishes] = useState<Dish[]>(INITIAL_DISHES);
-  const [dailySheet, setDailySheet] = useState<DailySheet | null>(() => ({
-    date: getTodayString(),
+  const { isLoggedIn } = useAuth();
+
+  const emptySheet = (date: string): DailySheet => ({
+    date,
     dishIds: [],
     morningDishIds: [],
     afternoonDishIds: [],
     orders: [],
     updatedAt: new Date().toISOString(),
-  }));
+  });
+
+  const [dishes, setDishes] = useState<Dish[]>([]);
+  const [dailySheet, setDailySheet] = useState<DailySheet | null>(() => emptySheet(getTodayString()));
   const [isLoading, setIsLoading] = useState(true);
   const [activeSalesDays, setActiveSalesDays] = useState<ActiveSalesDayInfo[]>([]);
+  const [isFirebaseConfigured, setIsFirebaseConfigured] = useState<boolean>(false);
 
-  // Cập nhật danh sách các ngày có phát sinh đơn (tối đa 10 ngày)
-  const refreshSalesDays = useCallback(async () => {
-    const days = await getActiveSalesDays();
-    setActiveSalesDays(days);
+  useEffect(() => {
+    setIsFirebaseConfigured(getFirebaseInstance().isConfigured);
   }, []);
 
-  // Tự động dọn sạch các đơn mẫu cũ (row-1 đến row-18) khi khởi động trong DB cục bộ
-  useEffect(() => {
-    const cleanSamples = async () => {
-      await cleanAllSampleOrdersFromDB();
-      await refreshSalesDays();
-    };
-    cleanSamples();
-  }, [refreshSalesDays]);
+  // Dữ liệu đã nằm hết trên Firebase (realtime) nên không cần làm mới thủ công
+  const refreshSalesDays = useCallback(async () => {}, []);
 
-  // 1. Tải danh mục món ăn (Dishes) từ IndexedDB cục bộ
+  // 1. Món ăn + danh sách ngày có đơn: CHỈ tải từ Firebase khi đã đăng nhập
   useEffect(() => {
-    getStoredDishes().then((loadedDishes) => {
-      setDishes(loadedDishes);
+    if (!isLoggedIn) {
+      setDishes([]);
+      setActiveSalesDays([]);
+      return;
+    }
+
+    let seeded = false;
+    const unsubDishes = subscribeDishes((remote) => {
+      if (remote) {
+        setDishes([...remote].sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0)));
+      } else if (!seeded) {
+        // Lần đầu chưa có món nào trên cloud: tạo danh mục mặc định
+        seeded = true;
+        setDishes(INITIAL_DISHES);
+        pushDishesToFirestore(INITIAL_DISHES).catch((e) => console.warn(e));
+      }
     });
-    refreshSalesDays();
-  }, [refreshSalesDays]);
 
-  // 2. Tải sheet order của ngày từ IndexedDB cục bộ
+    const unsubDays = subscribeAllSheets((sheets) => {
+      const days = sheets
+        .filter((s) => s.orders && s.orders.length > 0)
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, 10)
+        .map((s) => ({
+          date: s.date,
+          orderCount: s.orders.length,
+          morningOrderCount: s.orders.filter((o) => (o.session || 'morning') === 'morning').length,
+          afternoonOrderCount: s.orders.filter((o) => o.session === 'afternoon').length,
+          updatedAt: s.updatedAt,
+        }));
+      setActiveSalesDays(days);
+    });
+
+    return () => {
+      unsubDishes();
+      unsubDays();
+    };
+  }, [isLoggedIn]);
+
+  // 2. Sheet của ngày đang chọn: CHỈ tải từ Firebase khi đã đăng nhập
   useEffect(() => {
-    if (dishes.length === 0) return;
+    if (!isLoggedIn) {
+      setDailySheet(emptySheet(selectedDate));
+      setIsLoading(false);
+      return;
+    }
 
     setIsLoading(true);
-    const activeIds = dishes.filter(d => d.isAvailable !== false).map(d => d.id);
-
-    // Tải từ IndexedDB cục bộ (nhanh, an toàn, hoàn toàn offline/manual)
-    getDailySheetFromDB(selectedDate, activeIds).then((sheet) => {
-      const cleanOrders = (sheet.orders || [])
-        .filter(o => !isSampleOrderId(o.id))
-        .map(o => ({ ...o, session: o.session || 'morning' }));
-      const normalized: DailySheet = {
-        ...sheet,
-        dishIds: sheet.dishIds || [],
-        morningDishIds: sheet.morningDishIds ?? sheet.dishIds ?? [],
-        afternoonDishIds: sheet.afternoonDishIds ?? sheet.dishIds ?? [],
-        orders: cleanOrders,
-      };
-      setDailySheet(normalized);
+    const unsubscribe = subscribeDailySheet(selectedDate, (remote) => {
+      if (remote) {
+        setDailySheet({
+          ...remote,
+          orders: remote.orders.filter((o) => !isSampleOrderId(o.id)),
+        });
+      } else {
+        setDailySheet(emptySheet(selectedDate));
+      }
       setIsLoading(false);
-      refreshSalesDays();
     });
-  }, [selectedDate, dishes, refreshSalesDays]);
+
+    return () => unsubscribe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDate, isLoggedIn]);
 
   // Dishes cho ca sáng
   const morningDishes = React.useMemo(() => {
@@ -171,7 +208,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     return selectedSession === 'afternoon' ? afternoonOrders : morningOrders;
   }, [selectedSession, morningOrders, afternoonOrders]);
 
-  // Lưu sheet: Ghi vào IndexedDB cục bộ
+  // Lưu sheet: Ghi thẳng lên Firebase (hiển thị ngay, realtime đồng bộ lại)
   const persistSheet = useCallback(async (newSheet: DailySheet) => {
     const normalizedSheet: DailySheet = {
       ...newSheet,
@@ -183,14 +220,17 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     };
 
     setDailySheet(normalizedSheet);
-    // Lưu ngay vào IndexedDB cục bộ
-    await saveDailySheetToDB(normalizedSheet);
-    await refreshSalesDays();
+    try {
+      await pushDailySheetToFirestore(normalizedSheet);
+    } catch (err) {
+      console.error('[Firebase] Lưu sheet thất bại:', err);
+      alert('Không lưu được dữ liệu lên Firebase. Vui lòng kiểm tra kết nối mạng.');
+    }
   }, [refreshSalesDays]);
 
   // Thêm dòng đơn hàng mới
-  const addOrderRow = (data: Partial<OrderRow>) => {
-    if (!dailySheet) return;
+  const addOrderRow = (data: Partial<OrderRow>): OrderRow | null => {
+    if (!dailySheet) return null;
 
     const rowSession: MenuSession = data.session || selectedSession;
     const sameSessionOrders = (dailySheet.orders || []).filter(
@@ -208,7 +248,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       customerName: data.customerName || '',
       roomOrAddress: data.roomOrAddress || '',
       phone: data.phone || '',
-      items: data.items || {},
+      items: normalizeOrderItems(data.items),
       extraNote: data.extraNote || '',
       status: data.status || 'pending',
       hasCheckmark: false,
@@ -221,6 +261,8 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       ...dailySheet,
       orders: newOrders,
     });
+
+    return newRow;
   };
 
   // Cập nhật dòng
@@ -228,7 +270,10 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     if (!dailySheet) return;
     const newOrders = dailySheet.orders.map(row => {
       if (row.id === rowId) {
-        return { ...row, ...updates, updatedAt: new Date().toISOString() };
+        const sanitizedUpdates = updates.items
+          ? { ...updates, items: normalizeOrderItems(updates.items) }
+          : updates;
+        return { ...row, ...sanitizedUpdates, updatedAt: new Date().toISOString() };
       }
       return row;
     });
@@ -242,16 +287,17 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     persistSheet({ ...dailySheet, orders: newOrders });
   };
 
-  // Thay đổi số lượng ô món ăn nhanh (+ / -)
+  // Thay đổi số lượng ô món ăn nhanh (+ / - hoặc nhập số thập phân)
   const quickChangeCell = (rowId: string, dishId: string, qty: number) => {
     if (!dailySheet) return;
+    const normalizedQty = roundQuantity(qty);
     const newOrders = dailySheet.orders.map(row => {
       if (row.id === rowId) {
         const newItems = { ...row.items };
-        if (qty <= 0) {
+        if (normalizedQty <= 0) {
           delete newItems[dishId];
         } else {
-          newItems[dishId] = qty;
+          newItems[dishId] = normalizedQty;
         }
         return { ...row, items: newItems, updatedAt: new Date().toISOString() };
       }
@@ -279,7 +325,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     persistSheet({ ...dailySheet, orders: newOrders });
   };
 
-  // MÓN ĂN & MENU: Ghi IndexedDB cục bộ
+  // MÓN ĂN & MENU: Ghi lên Firebase
   const addOrUpdateDish = async (dish: Dish) => {
     let updated: Dish[];
     const exists = dishes.some(d => d.id === dish.id);
@@ -289,8 +335,8 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       updated = [...dishes, dish];
     }
     setDishes(updated);
-    // Ghi IndexedDB
-    await saveStoredDishes(updated);
+    // Ghi lên Firebase
+    await pushDishesToFirestore(updated).catch((e) => console.error('[Firebase] Lưu món thất bại:', e));
 
     if (dailySheet && !exists) {
       const currentMorning = dailySheet.morningDishIds ?? dailySheet.dishIds ?? [];
@@ -311,8 +357,8 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   const deleteDish = async (dishId: string) => {
     const updated = dishes.filter(d => d.id !== dishId);
     setDishes(updated);
-    // Ghi IndexedDB
-    await saveStoredDishes(updated);
+    // Ghi lên Firebase
+    await pushDishesToFirestore(updated).catch((e) => console.error('[Firebase] Lưu món thất bại:', e));
 
     if (dailySheet) {
       const currentMorning = dailySheet.morningDishIds ?? dailySheet.dishIds ?? [];
@@ -394,8 +440,8 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   };
 
   const deleteDailySheet = useCallback(async (dateStr: string) => {
-    // 1. Xóa khỏi IndexedDB cục bộ
-    await deleteDailySheetFromDB(dateStr);
+    // 1. Xóa trên Firebase
+    await deleteDailySheetFromFirestore(dateStr);
 
     // 3. Nếu đang xem đúng ngày này, làm sạch orders về mảng rỗng
     if (selectedDate === dateStr) {
@@ -417,7 +463,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     if (!dailySheet) return;
     const defaultIds = INITIAL_DISHES.map(d => d.id);
     setDishes(INITIAL_DISHES);
-    saveStoredDishes(INITIAL_DISHES);
+    pushDishesToFirestore(INITIAL_DISHES);
     persistSheet({
       date: selectedDate,
       dishIds: defaultIds,
@@ -446,6 +492,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         activeSalesDays,
         savedDaysCount: activeSalesDays.length,
+        isFirebaseConfigured,
         addOrderRow,
         updateOrderRow,
         deleteOrderRow,
