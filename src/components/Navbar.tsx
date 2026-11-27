@@ -8,8 +8,6 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrder } from '@/context/OrderContext';
 import { getTodayString, formatDateVN } from '@/lib/utils';
 import { 
-  BookOpen, 
-  UtensilsCrossed, 
   Calendar, 
   Database, 
   LogIn, 
@@ -17,9 +15,7 @@ import {
   ShieldCheck, 
   ChevronDown,
   History,
-  CheckCircle2,
   Trash2,
-  Receipt
 } from 'lucide-react';
 
 export default function Navbar() {
@@ -98,7 +94,7 @@ export default function Navbar() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span>Sheet Order</span>
+              <span>Order</span>
             </Link>
 
             <Link
@@ -109,7 +105,6 @@ export default function Navbar() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <UtensilsCrossed className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               <span>Menu</span>
             </Link>
             <Link
@@ -120,7 +115,6 @@ export default function Navbar() {
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Receipt className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               <span>Invoice</span>
             </Link>
           </nav>

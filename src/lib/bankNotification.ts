@@ -25,6 +25,16 @@ export interface ParsedBankNotification {
   raw: string;
 }
 
+export interface BankEvent extends ParsedBankNotification {
+  id: string; // duy nhất cho mỗi lần nhận
+  contentHash: string; // trùng nhau nếu nội dung y hệt
+  receivedAt: string;
+  duplicate: boolean;
+  title: string | null;
+  body: string | null;
+  meta: Record<string, unknown>;
+}
+
 const CONTENT_MARKER =
   /(?:^|[|\n\s.;,])(?:ND\s*GD|ND|N[ộo]i\s*dung(?:\s*GD)?|M[ôo]\s*t[ảa]|Ref|Di[ễe]n\s*gi[ảa]i)(?:\s*[:：]\s*|\s+)/i;
 

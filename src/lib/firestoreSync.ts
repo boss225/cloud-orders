@@ -5,11 +5,20 @@ import {
   deleteDoc,
   onSnapshot,
   getDocs,
+  query,
+  orderBy,
+  where,
+  limit,
+  writeBatch,
 } from 'firebase/firestore';
 import { getFirebaseInstance } from './firebase';
 import { DailySheet, Dish } from '@/types';
+import { BankEvent } from './bankNotification';
 
 const MAX_ACTIVE_SALES_DAYS = 10;
+const BANK_EVENTS_COLLECTION = 'bank_events';
+export const MAX_BANK_EVENTS = 500;
+const BATCH_LIMIT = 450;
 
 // Firestore không chấp nhận giá trị undefined
 function clean<T>(data: T): T {
@@ -121,5 +130,95 @@ async function cleanupOldSalesDays(): Promise<void> {
     }
   } catch (err) {
     console.warn('[Firebase] Lỗi dọn dẹp 10 ngày bán:', err);
+  }
+}
+
+// ===== Biến động số dư (Bank Webhook Events) =====
+export async function saveBankEventToFirestore(event: BankEvent): Promise<void> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+  await setDoc(doc(db, BANK_EVENTS_COLLECTION, event.id), clean(event));
+}
+
+export async function hasRecentBankEventHash(contentHash: string, windowMs: number): Promise<boolean> {
+  const { db } = getFirebaseInstance();
+  if (!db) return false;
+  const cutoffIso = new Date(Date.now() - windowMs).toISOString();
+  const snap = await getDocs(
+    query(collection(db, BANK_EVENTS_COLLECTION), where('receivedAt', '>=', cutoffIso))
+  );
+  return snap.docs.some((d) => d.data().contentHash === contentHash);
+}
+
+export async function fetchBankEventsFromFirestore(
+  since?: string | null,
+  maxCount = MAX_BANK_EVENTS
+): Promise<BankEvent[]> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+  const col = collection(db, BANK_EVENTS_COLLECTION);
+  const q = since
+    ? query(col, where('receivedAt', '>', since), orderBy('receivedAt', 'desc'), limit(maxCount))
+    : query(col, orderBy('receivedAt', 'desc'), limit(maxCount));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ ...(d.data() as BankEvent), id: d.id }));
+}
+
+export function subscribeBankEvents(
+  onData: (events: BankEvent[]) => void,
+  onError?: (err: Error) => void,
+  maxCount = MAX_BANK_EVENTS
+): () => void {
+  const { db } = getFirebaseInstance();
+  if (!db) {
+    onError?.(new Error('Firebase chưa được cấu hình'));
+    return () => {};
+  }
+  const q = query(
+    collection(db, BANK_EVENTS_COLLECTION),
+    orderBy('receivedAt', 'desc'),
+    limit(maxCount)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) => ({ ...(d.data() as BankEvent), id: d.id }));
+      onData(list);
+    },
+    (err) => {
+      console.warn('[Firebase] Lỗi đọc biến động số dư:', err);
+      onError?.(err);
+    }
+  );
+}
+
+export async function updateBankEventsInFirestore(events: BankEvent[]): Promise<void> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+  for (let i = 0; i < events.length; i += BATCH_LIMIT) {
+    const batch = writeBatch(db);
+    for (const evt of events.slice(i, i + BATCH_LIMIT)) {
+      batch.set(doc(db, BANK_EVENTS_COLLECTION, evt.id), clean(evt));
+    }
+    await batch.commit();
+  }
+}
+
+export async function deleteBankEventFromFirestore(id: string): Promise<void> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+  await deleteDoc(doc(db, BANK_EVENTS_COLLECTION, id));
+}
+
+export async function clearBankEventsInFirestore(): Promise<void> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+  const snap = await getDocs(collection(db, BANK_EVENTS_COLLECTION));
+  for (let i = 0; i < snap.docs.length; i += BATCH_LIMIT) {
+    const batch = writeBatch(db);
+    for (const d of snap.docs.slice(i, i + BATCH_LIMIT)) {
+      batch.delete(d.ref);
+    }
+    await batch.commit();
   }
 }

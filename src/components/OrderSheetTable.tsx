@@ -569,7 +569,7 @@ export default function OrderSheetTable({
           <tbody className="sticky bottom-0 z-30">
             <tr className="bg-slate-100 text-slate-900 shadow-xs">
               <td colSpan={2} className="sticky left-0 z-40 py-1.5 sm:py-2.5 px-1.5 sm:px-2.5 font-black text-fluid-xs uppercase tracking-wider border-t-2 border-r border-slate-300 bg-slate-100 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)]">
-                <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-2">
                   <span className="flex items-center gap-1 sm:gap-1.5">
                     {isMorning ? <Sun className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-500" /> : <Moon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-indigo-600" />}
                   </span>

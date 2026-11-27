@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
-import { appendFile, mkdir } from 'fs/promises';
-import path from 'path';
-import { parseBankNotification, ParsedBankNotification } from '@/lib/bankNotification';
+import { parseBankNotification, BankEvent } from '@/lib/bankNotification';
+import {
+  saveBankEventToFirestore,
+  hasRecentBankEventHash,
+  fetchBankEventsFromFirestore,
+} from '@/lib/firestoreSync';
 
 /**
  * Webhook nhận thông báo biến động số dư từ iOS Shortcuts (mọi ngân hàng).
@@ -11,35 +14,24 @@ import { parseBankNotification, ParsedBankNotification } from '@/lib/bankNotific
  *   Header: x-webhook-secret: <BANK_WEBHOOK_SECRET>
  *   Body (JSON): { "content": "<Notification>", "bank": "MB Bank", "device": "iphone-shop", ... }
  *          hoặc { "title": "...", "body": "..." } hoặc text/plain nguyên văn.
- *   => Lưu MỌI tin nhắn (kể cả không đọc được số tiền) để xem lại trên trang /invoice.
+ *   => Chỉ nhận & lưu lên Firebase Firestore tin nhắn có chứa "KOVQR" để đồng bộ realtime trên trang /invoice.
  *
- *   GET /api/bank-webhook?key=<secret>[&since=<ISO>]  -> danh sách tin nhắn (mới nhất trước)
+ *   GET /api/bank-webhook?key=<secret>[&since=<ISO>]  -> danh sách tin nhắn từ Firebase (mới nhất trước)
  */
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-export interface BankEvent extends ParsedBankNotification {
-  id: string; // duy nhất cho mỗi lần nhận
-  contentHash: string; // trùng nhau nếu nội dung y hệt
-  receivedAt: string;
-  duplicate: boolean;
-  title: string | null;
-  body: string | null;
-  meta: Record<string, unknown>;
-}
+export type { BankEvent };
 
-// Bộ nhớ tạm (mất khi restart / serverless cold start). Trang /invoice sẽ lưu bền vào localStorage.
+// Cache chống trùng nhanh trong RAM (kết hợp kiểm tra lại trên Firestore khi cold start)
 const store = globalThis as unknown as {
-  __bankEvents?: BankEvent[];
   __bankSeen?: Map<string, number>;
 };
-store.__bankEvents ??= [];
 store.__bankSeen ??= new Map();
 
 const DEDUPE_WINDOW_MS = 10 * 60 * 1000;
-const MAX_EVENTS = 500;
-const LOG_FILE = path.join(process.cwd(), 'data', 'bank-webhook-events.jsonl');
+const REQUIRED_KEYWORD = 'KOVQR';
 
 function checkSecret(req: NextRequest): boolean {
   const expected = process.env.BANK_WEBHOOK_SECRET;
@@ -112,6 +104,9 @@ export async function POST(req: NextRequest) {
   if (incoming.text.length > 4000) {
     return NextResponse.json({ ok: false, error: 'content too long' }, { status: 413 });
   }
+  if (!incoming.text.toUpperCase().includes(REQUIRED_KEYWORD)) {
+    return NextResponse.json({ ok: true, ignored: true, reason: `missing ${REQUIRED_KEYWORD}` });
+  }
 
   const parsed = parseBankNotification(incoming.text, incoming.bank);
   const contentHash = createHash('sha256').update(parsed.raw).digest('hex').slice(0, 16);
@@ -121,7 +116,15 @@ export async function POST(req: NextRequest) {
   seen.forEach((t, k) => {
     if (now - t > DEDUPE_WINDOW_MS) seen.delete(k);
   });
-  const duplicate = seen.has(contentHash);
+
+  let duplicate = seen.has(contentHash);
+  if (!duplicate) {
+    try {
+      duplicate = await hasRecentBankEventHash(contentHash, DEDUPE_WINDOW_MS);
+    } catch (e) {
+      console.warn('[bank-webhook] Không kiểm tra được trùng lặp trên Firebase:', (e as Error).message);
+    }
+  }
   seen.set(contentHash, now);
 
   const evt: BankEvent = {
@@ -135,15 +138,14 @@ export async function POST(req: NextRequest) {
     meta: incoming.meta,
   };
 
-  store.__bankEvents!.unshift(evt);
-  store.__bankEvents!.length = Math.min(store.__bankEvents!.length, MAX_EVENTS);
-
   try {
-    await mkdir(path.dirname(LOG_FILE), { recursive: true });
-    await appendFile(LOG_FILE, JSON.stringify(evt) + '\n', 'utf8');
+    await saveBankEventToFirestore(evt);
   } catch (e) {
-    // Môi trường serverless read-only: bỏ qua ghi file
-    console.warn('[bank-webhook] Không ghi được log file:', (e as Error).message);
+    console.error('[bank-webhook] Lưu Firebase thất bại:', e);
+    return NextResponse.json(
+      { ok: false, error: 'firebase_write_failed', message: (e as Error).message },
+      { status: 500 }
+    );
   }
 
   await handleTransaction(evt);
@@ -156,8 +158,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
   }
   const since = req.nextUrl.searchParams.get('since');
-  const events = since
-    ? store.__bankEvents!.filter((e) => e.receivedAt > since)
-    : store.__bankEvents!;
-  return NextResponse.json({ ok: true, count: events.length, events });
+  try {
+    const events = await fetchBankEventsFromFirestore(since);
+    return NextResponse.json({ ok: true, count: events.length, events });
+  } catch (e) {
+    console.error('[bank-webhook] Đọc Firebase thất bại:', e);
+    return NextResponse.json(
+      { ok: false, error: 'firebase_read_failed', message: (e as Error).message },
+      { status: 500 }
+    );
+  }
 }
