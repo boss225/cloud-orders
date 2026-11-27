@@ -201,28 +201,28 @@ export default function OrderRowModal({
     <>
       <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-sm animate-fadeIn">
         <div
-          className="relative w-full max-w-4xl bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[94vh] sm:max-h-[90vh]"
+          className="relative w-full max-w-4xl bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[90dvh]"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header Cố Định */}
           <div
-            className={`px-5 py-4 text-white flex items-center justify-between shadow-sm shrink-0 transition-colors ${
+            className={`px-3.5 py-2.5 sm:px-5 sm:py-4 text-white flex items-center justify-between shadow-sm shrink-0 transition-colors ${
               isMorning
                 ? "bg-gradient-to-r from-orange-500 to-amber-500"
                 : "bg-gradient-to-r from-indigo-600 to-violet-600"
             }`}
           >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center font-black text-xl">
+            <div className="flex items-center gap-2.5 sm:gap-3">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center font-black text-fluid-lg sm:text-xl">
                 {isMorning ? "☀️" : "🌙"}
               </div>
               <div>
-                <h3 className="text-lg font-black tracking-tight">
+                <h3 className="text-fluid-lg font-black tracking-tight">
                   {editingRow
                     ? `Sửa Đơn #${editingRow.stt} (${isMorning ? "Sáng" : "Chiều"})`
                     : `Tạo Đơn ${isMorning ? "Sáng" : "Chiều"}`}
                 </h3>
-                <p className="text-xs text-white/80 font-medium">
+                <p className="text-fluid-xs text-white/80 font-medium">
                   Menu {isMorning ? "Sáng" : "Chiều"} &bull; Đã chọn:{" "}
                   <span className="font-bold underline text-white">
                     {formatQuantity(totalItemsSelected)} phần
@@ -233,9 +233,9 @@ export default function OrderRowModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-10 h-10 rounded-2xl bg-white/20 hover:bg-white/30 text-white flex items-center justify-center transition"
+              className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 text-white flex items-center justify-center transition"
             >
-              <X className="w-5 h-5 stroke-[2.5]" />
+              <X className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
             </button>
           </div>
 
@@ -245,20 +245,20 @@ export default function OrderRowModal({
             className="flex-1 flex flex-col min-h-0 overflow-hidden"
           >
             {/* Scrollable Body */}
-            <div className="p-3 overflow-y-auto space-y-4 text-sm flex-1">
+            <div className="p-2.5 sm:p-3 overflow-y-auto space-y-2.5 sm:space-y-4 text-fluid-sm flex-1">
               {/* Shift Session Selector: Cho phép chọn đơn này thuộc Sáng hay Chiều */}
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => setSession("morning")}
-                  className={`p-2 rounded-xl font-black text-xs sm:text-sm transition flex items-center justify-center gap-2 ${
+                  className={`p-1.5 sm:p-2 rounded-xl font-black text-fluid-xs sm:text-sm transition flex items-center justify-center gap-1.5 sm:gap-2 ${
                     isMorning
                       ? "bg-amber-500 text-white shadow-sm ring-2 ring-amber-400/40"
                       : "bg-white text-slate-700 hover:bg-slate-50 border border-slate-200"
                   }`}
                 >
                   <Sun
-                    className={`w-4 h-4 ${isMorning ? "text-amber-100" : "text-amber-500"}`}
+                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isMorning ? "text-amber-100" : "text-amber-500"}`}
                   />
                   <span>Ca Sáng</span>
                 </button>
@@ -266,25 +266,25 @@ export default function OrderRowModal({
                 <button
                   type="button"
                   onClick={() => setSession("afternoon")}
-                  className={`p-2 rounded-xl font-black text-xs sm:text-sm transition flex items-center justify-center gap-2 ${
+                  className={`p-1.5 sm:p-2 rounded-xl font-black text-fluid-xs sm:text-sm transition flex items-center justify-center gap-1.5 sm:gap-2 ${
                     !isMorning
                       ? "bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-400/40"
                       : "bg-white text-slate-700 hover:bg-slate-50 border border-slate-200"
                   }`}
                 >
                   <Moon
-                    className={`w-4 h-4 ${!isMorning ? "text-indigo-200" : "text-indigo-500"}`}
+                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${!isMorning ? "text-indigo-200" : "text-indigo-500"}`}
                   />
                   <span>Ca Chiều</span>
                 </button>
               </div>
 
               {/* Address (REQUIRED) & Customer Name (OPTIONAL) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
                 {/* Address / Room Number (PRIORITIZED & REQUIRED) */}
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-black text-slate-800 uppercase tracking-wider">
+                  <div className="flex items-center justify-between mb-1 sm:mb-1.5">
+                    <label className="text-fluid-xs font-black text-slate-800 uppercase tracking-wider">
                       Địa chỉ <span className="text-red-500">*</span>
                     </label>
 
@@ -292,7 +292,7 @@ export default function OrderRowModal({
                     <button
                       type="button"
                       onClick={() => setIsApartmentPickerOpen(true)}
-                      className="px-2.5 rounded-xl bg-orange-100 hover:bg-orange-200 active:scale-95 text-orange-800 text-xs font-bold transition flex items-center gap-1 shadow-xs"
+                      className="px-2 sm:px-2.5 py-0.5 rounded-xl bg-orange-100 hover:bg-orange-200 active:scale-95 text-orange-800 text-fluid-xs font-bold transition flex items-center gap-1 shadow-xs"
                       title="Mở bảng chọn nhanh 10 tòa, 22 tầng, 20 căn"
                     >
                       <span>Chọn căn</span>
@@ -300,8 +300,8 @@ export default function OrderRowModal({
                   </div>
 
                   <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <MapPin className="w-4 h-4" />
+                    <div className="absolute inset-y-0 left-0 pl-3 sm:pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <MapPin className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     </div>
                     <input
                       type="text"
@@ -309,52 +309,52 @@ export default function OrderRowModal({
                       onChange={(e) => setRoomOrAddress(e.target.value)}
                       placeholder="Ví dụ: 9.10.15, 1.19.2, CTQ..."
                       required
-                      className="w-full pl-10 pr-4 py-3 rounded-2xl border-2 border-orange-400/80 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 text-base font-bold outline-none bg-orange-50/20"
+                      className="w-full pl-9 sm:pl-10 pr-3 sm:pr-4 py-2 sm:py-3 rounded-xl sm:rounded-2xl border-2 border-orange-400/80 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 text-fluid-base font-bold outline-none bg-orange-50/20"
                     />
                   </div>
                 </div>
 
                 {/* Customer Name (OPTIONAL) */}
                 <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  <label className="block text-fluid-xs font-bold text-slate-500 uppercase tracking-wider mb-1 sm:mb-1.5">
                     Tên khách hàng
                   </label>
                   <div className="relative">
-                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                      <User className="w-4 h-4" />
+                    <div className="absolute inset-y-0 left-0 pl-3 sm:pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <User className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                     </div>
                     <input
                       type="text"
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
                       placeholder="Ví dụ: Oanh, Hoài An, Cô Nhân..."
-                      className="w-full pl-10 pr-3 py-3 rounded-2xl border border-slate-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 text-base font-medium outline-none"
+                      className="w-full pl-9 sm:pl-10 pr-3 py-2 sm:py-3 rounded-xl sm:rounded-2xl border border-slate-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 text-fluid-base font-medium outline-none"
                     />
                   </div>
                 </div>
               </div>
 
               {/* Dish Grid Selector (Only Plus & Minus, Tap to +1) */}
-              <div className="pt-1">
-                <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+              <div className="pt-0.5 sm:pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5 sm:mb-2">
+                  <label className="text-fluid-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                     <span>
                       CHỌN MÓN ĂN {isMorning ? "CA SÁNG" : "CA CHIỀU"}:
                     </span>
                   </label>
-                  <span className="text-[11px] text-orange-700 font-bold bg-orange-100/70 px-2.5 py-0.5 rounded-lg border border-orange-300">
+                  <span className="text-fluid-2xs sm:text-[0.6875rem] text-orange-700 font-bold bg-orange-100/70 px-2 sm:px-2.5 py-0.5 rounded-lg border border-orange-300">
                     Chạm thẻ +1 &bull; Nhập lẻ vd: 0.5
                   </span>
                 </div>
 
                 {modalDishes.length === 0 ? (
-                  <div className="p-6 text-center bg-slate-50 border border-dashed border-slate-300 rounded-2xl text-slate-500 text-xs">
+                  <div className="p-4 sm:p-6 text-center bg-slate-50 border border-dashed border-slate-300 rounded-2xl text-slate-500 text-fluid-xs">
                     Chưa có món nào được bật cho Menu{" "}
                     {isMorning ? "Sáng" : "Chiều"} ngày này. Bạn có thể vào
                     trang Menu để bật món.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 sm:gap-3">
                     {modalDishes.map((dish) => {
                       const qty = items[dish.id] || 0;
                       const isSelected = qty > 0;
@@ -369,7 +369,7 @@ export default function OrderRowModal({
                         <div
                           key={dish.id}
                           onClick={() => handleQuickAdd(dish.id)}
-                          className={`relative p-3 rounded-2xl border-2 transition-all cursor-pointer select-none active:scale-[0.98] ${
+                          className={`relative p-2 sm:p-3 rounded-xl sm:rounded-2xl border-2 transition-all cursor-pointer select-none active:scale-[0.98] ${
                             isSelected
                               ? isMorning
                                 ? "bg-amber-50/90 border-orange-500 shadow-sm ring-1 ring-orange-400"
@@ -378,10 +378,10 @@ export default function OrderRowModal({
                           }`}
                         >
                           {/* Top: Short Name & Editable Quantity Input */}
-                          <div className="flex items-start justify-between gap-1.5 mb-1.5">
+                          <div className="flex items-start justify-between gap-1 sm:gap-1.5 mb-1 sm:mb-1.5">
                             <div className="min-w-0">
                               <span
-                                className={`text-xl font-black block tracking-tight ${
+                                className={`text-fluid-xl font-black block tracking-tight ${
                                   isSelected
                                     ? isMorning
                                       ? "text-red-700"
@@ -391,7 +391,7 @@ export default function OrderRowModal({
                               >
                                 {dish.shortName}
                               </span>
-                              <span className="text-xs text-slate-500 font-medium line-clamp-1">
+                              <span className="text-fluid-2xs sm:text-xs text-slate-500 font-medium line-clamp-1">
                                 {dish.name}
                               </span>
                             </div>
@@ -415,7 +415,7 @@ export default function OrderRowModal({
                                 handleQtyInputChange(dish.id, e.target.value)
                               }
                               onBlur={() => handleQtyInputBlur(dish.id)}
-                              className={`shrink-0 w-14 h-8 px-1.5 rounded-xl text-center font-black text-base transition outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
+                              className={`shrink-0 w-11 sm:w-14 min-h-[1.75rem] sm:min-h-[2rem] px-1 sm:px-1.5 py-0.5 rounded-lg sm:rounded-xl text-center font-black text-fluid-base transition outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
                                 isSelected
                                   ? isMorning
                                     ? "bg-orange-600 text-white placeholder:text-orange-200 shadow-md focus-visible:ring-orange-500"
@@ -431,7 +431,7 @@ export default function OrderRowModal({
                             className="flex items-center justify-between pt-1 border-t border-slate-200/60 mt-1"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <span className="text-xs font-bold text-orange-700">
+                            <span className="text-fluid-2xs sm:text-xs font-bold text-orange-700">
                               {formatCurrency(dish.price || 0)}
                             </span>
 
@@ -441,26 +441,26 @@ export default function OrderRowModal({
                                 aria-label={`Giảm 1 ${dish.name}`}
                                 onClick={() => handleQtyChange(dish.id, -1)}
                                 disabled={qty === 0}
-                                className={`w-8 h-8 rounded-xl flex items-center justify-center font-black transition ${
+                                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl flex items-center justify-center font-black transition ${
                                   qty > 0
                                     ? "bg-slate-200 hover:bg-slate-300 text-slate-800 active:scale-95"
                                     : "bg-slate-100 text-slate-300 cursor-not-allowed"
                                 }`}
                               >
-                                <Minus className="w-3.5 h-3.5 stroke-[3]" />
+                                <Minus className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />
                               </button>
 
                               <button
                                 type="button"
                                 aria-label={`Tăng 1 ${dish.name}`}
                                 onClick={() => handleQtyChange(dish.id, 1)}
-                                className={`w-8 h-8 rounded-xl text-white flex items-center justify-center font-black shadow-xs transition active:scale-95 ${
+                                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl text-white flex items-center justify-center font-black shadow-xs transition active:scale-95 ${
                                   isMorning
                                     ? "bg-orange-500 hover:bg-orange-600"
                                     : "bg-indigo-600 hover:bg-indigo-700"
                                 }`}
                               >
-                                <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                                <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />
                               </button>
                             </div>
                           </div>
@@ -473,7 +473,7 @@ export default function OrderRowModal({
 
               {/* Note / Món thêm - Textarea */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
+                <label className="text-fluid-xs font-bold text-slate-700 uppercase tracking-wider mb-1 sm:mb-1.5 flex items-center gap-1.5">
                   <StickyNote className="w-3.5 h-3.5 text-slate-500" />
                   <span>NOTE</span>
                   <select
@@ -490,7 +490,7 @@ export default function OrderRowModal({
                         return `${trimmed}, ${val}`;
                       });
                     }}
-                    className="ml-5 px-2 py-0.5 bg-white rounded-2xl border border-slate-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 text-sm font-medium outline-none cursor-pointer"
+                    className="ml-3 sm:ml-5 px-2 py-0.5 bg-white rounded-2xl border border-slate-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 text-fluid-xs sm:text-sm font-medium outline-none cursor-pointer"
                   >
                     <option value="">--nhanh--</option>
                     <option value="ko chun">ko chun</option>
@@ -511,20 +511,20 @@ export default function OrderRowModal({
                   value={extraNote}
                   onChange={(e) => setExtraNote(e.target.value)}
                   placeholder="Nhập ghi chú hoặc món thêm (Ví dụ: + Pizza, 6 cái dẻo, mang lên phòng...)"
-                  className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 text-sm font-medium outline-none resize-none"
+                  className="w-full px-3 sm:px-3.5 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl border border-slate-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 text-fluid-sm font-medium outline-none resize-none"
                 />
               </div>
 
               {/* Delivered status toggle */}
-              <div className="pt-1">
-                <label className="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+              <div className="pt-0.5 sm:pt-1">
+                <label className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-xl sm:rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={isDelivered}
                     onChange={(e) => setIsDelivered(e.target.checked)}
-                    className="w-5 h-5 text-orange-600 rounded-lg border-slate-300 focus:ring-orange-500"
+                    className="w-4 h-4 sm:w-5 sm:h-5 text-orange-600 rounded-lg border-slate-300 focus:ring-orange-500"
                   />
-                  <span className="text-sm font-bold text-slate-800">
+                  <span className="text-fluid-sm font-bold text-slate-800">
                     Đánh dấu đã giao hàng ({isMorning ? "Ca Sáng" : "Ca Chiều"})
                   </span>
                 </label>
@@ -532,11 +532,11 @@ export default function OrderRowModal({
             </div>
 
             {/* BUTTON TẠO ĐƠN CỐ ĐỊNH Ở ĐÁY MODAL */}
-            <div className="p-3.5 sm:p-4 bg-white border-t border-slate-200/90 shrink-0 shadow-lg">
+            <div className="p-2.5 sm:p-4 bg-white border-t border-slate-200/90 shrink-0 shadow-lg">
               <button
                 type="submit"
                 disabled={!isAdmin}
-                className={`w-full py-4 px-6 rounded-2xl text-white font-black text-sm shadow-lg transition-all flex items-center justify-center gap-2 ${
+                className={`w-full py-3 sm:py-4 px-4 sm:px-6 rounded-xl sm:rounded-2xl text-white font-black text-fluid-sm shadow-lg transition-all flex items-center justify-center gap-2 ${
                   !isAdmin
                     ? "bg-slate-300 text-slate-500 cursor-not-allowed opacity-60 shadow-none"
                     : isMorning

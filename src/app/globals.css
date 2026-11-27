@@ -2,9 +2,22 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --text-fluid-2xs: clamp(0.5625rem, 0.354rem + 0.83vw, 0.6875rem);
+  --text-fluid-note: clamp(0.59375rem, 0.334rem + 1.04vw, 0.75rem);
+  --text-fluid-address: clamp(0.625rem, 0.21rem + 1.67vw, 0.875rem);
+  --text-fluid-xs: clamp(0.6875rem, 0.607rem + 0.36vw, 0.75rem);
+  --text-fluid-sm: clamp(0.75rem, 0.589rem + 0.71vw, 0.875rem);
+  --text-fluid-base: clamp(0.8125rem, 0.571rem + 1.07vw, 1rem);
+  --text-fluid-lg: clamp(0.8125rem, 0.41rem + 1.79vw, 1.125rem);
+  --text-fluid-xl: clamp(0.9375rem, 0.536rem + 1.79vw, 1.25rem);
+  --text-fluid-2xl: clamp(1.125rem, 0.643rem + 2.14vw, 1.5rem);
+}
+
 @layer base {
   body {
     @apply bg-[#f8fafc] text-slate-900 min-h-screen font-sans antialiased;
+    line-height: 1.5;
     -webkit-tap-highlight-color: transparent;
   }
 }

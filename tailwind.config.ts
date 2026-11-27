@@ -8,6 +8,17 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      fontSize: {
+        'fluid-2xs': ['var(--text-fluid-2xs)', { lineHeight: '1.25' }],
+        'fluid-note': ['var(--text-fluid-note)', { lineHeight: '1.25' }],
+        'fluid-address': ['var(--text-fluid-address)', { lineHeight: '1.2' }],
+        'fluid-xs': ['var(--text-fluid-xs)', { lineHeight: '1.35' }],
+        'fluid-sm': ['var(--text-fluid-sm)', { lineHeight: '1.35' }],
+        'fluid-base': ['var(--text-fluid-base)', { lineHeight: '1.4' }],
+        'fluid-lg': ['var(--text-fluid-lg)', { lineHeight: '1.25' }],
+        'fluid-xl': ['var(--text-fluid-xl)', { lineHeight: '1.25' }],
+        'fluid-2xl': ['var(--text-fluid-2xl)', { lineHeight: '1.2' }],
+      },
       colors: {
         notebook: {
           paper: '#fdfbf7',

@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrder } from '@/context/OrderContext';
 import OrderSheetTable from '@/components/OrderSheetTable';
 import OrderRowModal from '@/components/OrderRowModal';
+import KitchenSummaryModal from '@/components/KitchenSummaryModal';
 import { OrderRow } from '@/types';
 import { Plus, Lock, Sun, Moon } from 'lucide-react';
 
@@ -12,6 +13,7 @@ export default function HomePage() {
   const { isLoggedIn, isAdmin, openLoginModal } = useAuth();
   const { selectedSession } = useOrder();
   const [isRowModalOpen, setIsRowModalOpen] = useState(false);
+  const [isKitchenSummaryOpen, setIsKitchenSummaryOpen] = useState(false);
   const [editingRow, setEditingRow] = useState<OrderRow | null>(null);
   const [pendingScrollOrderId, setPendingScrollOrderId] = useState<string | null>(null);
 
@@ -44,21 +46,22 @@ export default function HomePage() {
   const isMorning = selectedSession === 'morning';
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-2 sm:px-4 h-full flex flex-col min-h-0 pt-2">
+    <div className="w-full max-w-7xl mx-auto px-1.5 sm:px-4 h-full flex flex-col min-h-0 pt-1.5 sm:pt-2">
       {/* Main Order Sheet Table */}
       <OrderSheetTable
         onEditRow={handleEditRow}
         onAddNew={handleAddNew}
+        onOpenKitchenSummary={() => setIsKitchenSummaryOpen(true)}
         scrollToOrderId={pendingScrollOrderId}
         onScrolledToOrder={handleScrolledToOrder}
       />
 
       {/* Floating Action Button (FAB) at bottom-right for iPad quick order */}
-      <div className="fixed bottom-4 right-8 z-40">
+      <div className="fixed bottom-3 right-3 sm:bottom-4 sm:right-8 z-40">
         <button
           onClick={handleAddNew}
           disabled={!isAdmin}
-          className={`group flex items-center gap-2 px-3.5 py-3.5 sm:px-6 sm:py-4 rounded-full font-black text-sm sm:text-base transition-all ${
+          className={`group flex items-center gap-2 px-3 py-3 sm:px-6 sm:py-4 rounded-full font-black text-fluid-sm sm:text-base transition-all ${
             !isAdmin
               ? 'bg-slate-300 text-slate-500 cursor-not-allowed opacity-50 shadow-none'
               : isMorning
@@ -82,6 +85,12 @@ export default function HomePage() {
         onClose={() => setIsRowModalOpen(false)}
         editingRow={editingRow}
         onOrderCreated={handleOrderCreated}
+      />
+
+      {/* Kitchen Summary Modal */}
+      <KitchenSummaryModal
+        isOpen={isKitchenSummaryOpen}
+        onClose={() => setIsKitchenSummaryOpen(false)}
       />
     </div>
   );

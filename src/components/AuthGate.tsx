@@ -16,10 +16,10 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
         <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
           <Lock className="w-7 h-7" />
         </div>
-        <p className="text-slate-600 text-sm">Vui lòng đăng nhập để xem dữ liệu</p>
+        <p className="text-slate-600 text-fluid-sm">Vui lòng đăng nhập để xem dữ liệu</p>
         <button
           onClick={openLoginModal}
-          className="px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm shadow-sm transition"
+          className="px-4 py-2 sm:px-5 sm:py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-fluid-sm shadow-sm transition"
         >
           Đăng nhập
         </button>
