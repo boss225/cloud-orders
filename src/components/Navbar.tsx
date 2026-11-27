@@ -18,7 +18,8 @@ import {
   ChevronDown,
   History,
   CheckCircle2,
-  Trash2
+  Trash2,
+  Receipt
 } from 'lucide-react';
 
 export default function Navbar() {
@@ -110,6 +111,17 @@ export default function Navbar() {
             >
               <UtensilsCrossed className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               <span>Menu</span>
+            </Link>
+            <Link
+              href="/invoice"
+              className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl text-fluid-xs font-bold transition flex items-center gap-1 sm:gap-1.5 ${
+                pathname === '/invoice'
+                  ? 'bg-orange-50 text-orange-700'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Receipt className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+              <span>Invoice</span>
             </Link>
           </nav>
         </div>

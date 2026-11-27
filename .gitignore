@@ -12,3 +12,4 @@ env/
 .mypy_cache/
 .next/
 node_modules
+data/*.jsonl
