@@ -8,7 +8,6 @@ import { useAuth } from '@/context/AuthContext';
 import { useOrder } from '@/context/OrderContext';
 import { getTodayString, formatDateVN } from '@/lib/utils';
 import { 
-  Calendar, 
   Database, 
   LogIn, 
   LogOut, 
@@ -131,7 +130,6 @@ export default function Navbar() {
           </button>
 
           <div className="flex items-center gap-1 px-0.5 sm:px-1 font-bold text-slate-800">
-            <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-600" />
             <input
               type="date"
               value={selectedDate}

@@ -80,3 +80,9 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
+
+/* Defer layout/paint for off-screen rows in long transaction lists */
+.invoice-row-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 84px;
+}
