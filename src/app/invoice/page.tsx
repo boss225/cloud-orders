@@ -4,21 +4,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Check,
   Cloud,
   CloudOff,
   Copy,
-  Download,
   Search,
   Trash2,
-  Wand2,
   Receipt,
   HelpCircle,
 } from 'lucide-react';
-import { parseBankNotification, BankEvent } from '@/lib/bankNotification';
+import { BankEvent } from '@/lib/bankNotification';
 import {
   MAX_BANK_EVENTS,
   subscribeBankEvents,
-  updateBankEventsInFirestore,
   deleteBankEventFromFirestore,
   clearBankEventsInFirestore,
 } from '@/lib/firestoreSync';
@@ -41,19 +39,14 @@ export default function InvoicePage() {
   const [events, setEvents] = useState<BankEvent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [copiedApi, setCopiedApi] = useState(false);
   const [status, setStatus] = useState<{ type: 'ok' | 'err' | 'idle'; msg: string }>({
     type: 'idle',
     msg: 'Đang kết nối Firebase...',
   });
   const [query, setQuery] = useState('');
   const [dirFilter, setDirFilter] = useState<'all' | 'in' | 'out' | 'unknown'>('all');
-  const [bankFilter, setBankFilter] = useState('all');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [origin, setOrigin] = useState('');
-
-  useEffect(() => {
-    setOrigin(window.location.origin);
-  }, []);
 
   // Lắng nghe realtime từ Firebase Firestore
   useEffect(() => {
@@ -84,20 +77,14 @@ export default function InvoicePage() {
     return () => unsubscribe();
   }, [isLoggedIn]);
 
-  const banks = useMemo(
-    () => Array.from(new Set(events.map((e) => e.bank || 'Không rõ'))).sort(),
-    [events],
-  );
-
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return events.filter((e) => {
       if (dirFilter !== 'all' && e.direction !== dirFilter) return false;
-      if (bankFilter !== 'all' && (e.bank || 'Không rõ') !== bankFilter) return false;
       if (q && !`${e.raw} ${e.orderCode ?? ''} ${e.bank ?? ''}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [events, query, dirFilter, bankFilter]);
+  }, [events, query, dirFilter]);
 
   const stats = useMemo(() => {
     let tin = 0,
@@ -112,18 +99,43 @@ export default function InvoicePage() {
     return { tin, tout, unknown };
   }, [filtered]);
 
-  const webhookUrl = origin ? `${origin}/api/bank-webhook` : '/api/bank-webhook';
+  const copyWebhookApi = async () => {
+    const url = `${window.location.origin}/api/bank-webhook`;
+    const payload = [
+      `Webhook POST: ${url}`,
+      '',
+      'Method: POST',
+      'Headers:',
+      '- Content-Type: application/json',
+      '- x-webhook-secret: <BANK_WEBHOOK_SECRET>',
+      '',
+      'Body (JSON):',
+      '{',
+      '  "content": "<Biến Notification>",',
+      '  "bank": "MB Bank",',
+      '  "device": "iphone-shop"',
+      '}',
+      '',
+      'Lưu ý: Chỉ nhận thông báo có chứa "KOVQR" trong content.',
+    ].join('\n');
 
-  const reparseAll = async () => {
-    if (busy || events.length === 0) return;
-    setBusy(true);
     try {
-      const updated = events.map((e) => ({ ...e, ...parseBankNotification(e.raw, e.bank) }));
-      await updateBankEventsInFirestore(updated);
-    } catch (e) {
-      alert('Không cập nhật được lên Firebase: ' + (e as Error).message);
-    } finally {
-      setBusy(false);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(payload);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = payload;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedApi(true);
+      setTimeout(() => setCopiedApi(false), 2000);
+    } catch {
+      alert('Không thể copy tự động. URL: ' + url);
     }
   };
 
@@ -148,17 +160,6 @@ export default function InvoicePage() {
     }
   };
 
-  const exportJson = () => {
-    const blob = new Blob([JSON.stringify(events, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `bank-notifications-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-
-  const copy = (t: string) => navigator.clipboard?.writeText(t);
-
   return (
     <div className="max-w-6xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4">
       {/* Header */}
@@ -170,11 +171,11 @@ export default function InvoicePage() {
           <div>
             <h1 className="text-fluid-xl font-extrabold text-slate-900">Biến động số dư</h1>
             <p className="text-fluid-xs text-slate-500">
-              Tin nhắn từ iOS Shortcuts · đồng bộ realtime trên Firebase ({events.length}/{MAX_BANK_EVENTS})
+              Thông báo từ device ({events.length}/{MAX_BANK_EVENTS})
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 text-fluid-xs px-2.5 py-1 rounded-full font-semibold ${
               status.type === 'ok'
@@ -187,26 +188,19 @@ export default function InvoicePage() {
             {status.type === 'err' ? <CloudOff className="w-3.5 h-3.5" /> : <Cloud className="w-3.5 h-3.5" />}
             {status.msg}
           </span>
-        </div>
-      </div>
-
-      {/* Cấu hình Shortcut */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-fluid-xs">
-        <div className="font-bold text-slate-800 text-fluid-sm">Cấu hình Shortcut (Get Contents of URL)</div>
-        <div className="flex items-center gap-2">
-          <code className="flex-1 min-w-0 truncate bg-slate-50 px-2 py-1 rounded-lg">POST {webhookUrl}</code>
-          <button onClick={() => copy(webhookUrl)} className="p-1.5 rounded-lg hover:bg-slate-100" title="Copy URL">
-            <Copy className="w-3.5 h-3.5" />
+          <button
+            onClick={copyWebhookApi}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-fluid-xs font-bold shadow-sm transition ${
+              copiedApi
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+            title="Copy đầy đủ thông tin API webhook POST"
+          >
+            {copiedApi ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            <span>{copiedApi ? 'Đã copy!' : 'Copy API'}</span>
           </button>
         </div>
-        <ul className="text-slate-600 space-y-0.5 list-disc pl-4">
-          <li>
-            Header: <code>x-webhook-secret</code> = <code>BANK_WEBHOOK_SECRET</code> trong <code>.env</code>
-          </li>
-          <li>
-            JSON: <code>content</code> = biến <b>Notification</b>, <code>bank</code> = tên bank (vd. &quot;MB Bank&quot;)
-          </li>
-        </ul>
       </div>
 
       {/* Tổng hợp */}
@@ -238,20 +232,6 @@ export default function InvoicePage() {
           <option value="out">Tiền ra</option>
           <option value="unknown">Không rõ</option>
         </select>
-        <select
-          value={bankFilter}
-          onChange={(e) => setBankFilter(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-fluid-sm"
-        >
-          <option value="all">Mọi ngân hàng</option>
-          {banks.map((b) => (
-            <option key={b} value={b}>
-              {b}
-            </option>
-          ))}
-        </select>
-        <ToolBtn onClick={reparseAll} icon={<Wand2 className="w-4 h-4" />} label="Phân tích lại" disabled={busy} />
-        <ToolBtn onClick={exportJson} icon={<Download className="w-4 h-4" />} label="Xuất JSON" />
         <ToolBtn onClick={clearAll} icon={<Trash2 className="w-4 h-4" />} label="Xoá hết" danger disabled={busy} />
       </div>
 

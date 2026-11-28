@@ -192,18 +192,6 @@ export function subscribeBankEvents(
   );
 }
 
-export async function updateBankEventsInFirestore(events: BankEvent[]): Promise<void> {
-  const { db } = getFirebaseInstance();
-  if (!db) throw new Error('Firebase chưa được cấu hình');
-  for (let i = 0; i < events.length; i += BATCH_LIMIT) {
-    const batch = writeBatch(db);
-    for (const evt of events.slice(i, i + BATCH_LIMIT)) {
-      batch.set(doc(db, BANK_EVENTS_COLLECTION, evt.id), clean(evt));
-    }
-    await batch.commit();
-  }
-}
-
 export async function deleteBankEventFromFirestore(id: string): Promise<void> {
   const { db } = getFirebaseInstance();
   if (!db) throw new Error('Firebase chưa được cấu hình');
