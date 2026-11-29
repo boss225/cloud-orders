@@ -5,6 +5,8 @@ import {
   saveBankEventToFirestore,
   hasRecentBankEventHash,
   fetchBankEventsFromFirestore,
+  BANK_EVENTS_FILTER_LIMITS,
+  MAX_BANK_EVENTS,
 } from '@/lib/firestoreSync';
 
 /**
@@ -158,8 +160,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
   }
   const since = req.nextUrl.searchParams.get('since');
+  const rawLimit = Number(req.nextUrl.searchParams.get('limit'));
+  const maxCount =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(Math.floor(rawLimit), MAX_BANK_EVENTS)
+      : BANK_EVENTS_FILTER_LIMITS.today;
   try {
-    const events = await fetchBankEventsFromFirestore(since);
+    const events = await fetchBankEventsFromFirestore(since, maxCount);
     return NextResponse.json({ ok: true, count: events.length, events });
   } catch (e) {
     console.error('[bank-webhook] Đọc Firebase thất bại:', e);

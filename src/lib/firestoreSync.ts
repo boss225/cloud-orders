@@ -10,15 +10,87 @@ import {
   where,
   limit,
   writeBatch,
+  QueryConstraint,
 } from 'firebase/firestore';
 import { getFirebaseInstance } from './firebase';
 import { DailySheet, Dish } from '@/types';
 import { BankEvent } from './bankNotification';
 
+export type BankEventsRangeFilter = 'today' | 'yesterday' | '7d';
+
+export const BANK_EVENTS_FILTER_LIMITS: Record<BankEventsRangeFilter, number> = {
+  today: 100,
+  yesterday: 100,
+  '7d': 400,
+};
+
 const MAX_ACTIVE_SALES_DAYS = 10;
+const CLEANED_SALES_DATES_STORAGE_KEY = 'cloud_order_cleaned_sales_dates';
 const BANK_EVENTS_COLLECTION = 'bank_events';
 export const MAX_BANK_EVENTS = 500;
 const BATCH_LIMIT = 450;
+
+// Theo dõi các ngày đã có đơn từ listener và các ngày đã chạy cleanup trong phiên
+// để tránh gọi getDocs(daily_sheets) trên mỗi lần lưu đơn.
+let knownSalesDates: Set<string> | null = null;
+const cleanedSalesDatesInSession = new Set<string>();
+let cleanupInFlight: Promise<void> | null = null;
+
+function loadCleanedDatesFromSessionStorage(): Set<string> {
+  if (typeof window === 'undefined') return cleanedSalesDatesInSession;
+  try {
+    const raw = window.sessionStorage.getItem(CLEANED_SALES_DATES_STORAGE_KEY);
+    if (!raw) return cleanedSalesDatesInSession;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const d of parsed) {
+        if (typeof d === 'string') cleanedSalesDatesInSession.add(d);
+      }
+    }
+  } catch {
+    // Bỏ qua lỗi đọc sessionStorage (ví dụ chế độ ẩn danh bị chặn)
+  }
+  return cleanedSalesDatesInSession;
+}
+
+function persistCleanedDatesToSessionStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const recent = Array.from(cleanedSalesDatesInSession).slice(-30);
+    window.sessionStorage.setItem(CLEANED_SALES_DATES_STORAGE_KEY, JSON.stringify(recent));
+  } catch {
+    // Bỏ qua lỗi ghi sessionStorage
+  }
+}
+
+function hasCleanedDateInSession(dateStr: string): boolean {
+  return loadCleanedDatesFromSessionStorage().has(dateStr);
+}
+
+function markDateCleanedInSession(dateStr: string): void {
+  loadCleanedDatesFromSessionStorage().add(dateStr);
+  persistCleanedDatesToSessionStorage();
+}
+
+function unmarkDateCleanedInSession(dateStr: string): void {
+  loadCleanedDatesFromSessionStorage().delete(dateStr);
+  persistCleanedDatesToSessionStorage();
+}
+
+function shouldRunCleanupForDate(dateStr: string): boolean {
+  // Nếu listener subscribeAllSheets đã đồng bộ danh sách ngày có đơn:
+  // ngày này đã có đơn sẵn và tổng số ngày chưa vượt quá MAX_ACTIVE_SALES_DAYS => chắc chắn không cần dọn.
+  if (
+    knownSalesDates !== null &&
+    knownSalesDates.has(dateStr) &&
+    knownSalesDates.size <= MAX_ACTIVE_SALES_DAYS
+  ) {
+    return false;
+  }
+
+  // Mỗi ngày mới chỉ chạy kiểm tra dọn dẹp tối đa 1 lần trong phiên.
+  return !hasCleanedDateInSession(dateStr);
+}
 
 // Firestore không chấp nhận giá trị undefined
 function clean<T>(data: T): T {
@@ -71,13 +143,26 @@ export async function pushDailySheetToFirestore(sheet: DailySheet): Promise<void
   // Không có đơn và không chọn món nào thì không lưu
   if ((!sheet.orders || sheet.orders.length === 0) && !hasMenu) {
     await deleteDoc(docRef);
+    knownSalesDates?.delete(sheet.date);
+    unmarkDateCleanedInSession(sheet.date);
     return;
   }
 
   await setDoc(docRef, clean({ ...sheet, updatedAt: new Date().toISOString() }));
 
   if (sheet.orders && sheet.orders.length > 0) {
-    await cleanupOldSalesDays();
+    if (shouldRunCleanupForDate(sheet.date)) {
+      markDateCleanedInSession(sheet.date);
+      try {
+        await cleanupOldSalesDays();
+      } catch (err) {
+        unmarkDateCleanedInSession(sheet.date);
+        console.warn('[Firebase] Lỗi dọn dẹp 10 ngày bán:', err);
+      }
+    }
+    knownSalesDates?.add(sheet.date);
+  } else {
+    knownSalesDates?.delete(sheet.date);
   }
 }
 
@@ -101,7 +186,13 @@ export function subscribeAllSheets(onData: (sheets: DailySheet[]) => void): () =
   if (!db) return () => {};
   return onSnapshot(
     collection(db, 'daily_sheets'),
-    (snap) => onData(snap.docs.map((d) => normalizeSheet(d.data(), d.id))),
+    (snap) => {
+      const sheets = snap.docs.map((d) => normalizeSheet(d.data(), d.id));
+      knownSalesDates = new Set(
+        sheets.filter((s) => s.orders && s.orders.length > 0).map((s) => s.date)
+      );
+      onData(sheets);
+    },
     (err) => console.warn('[Firebase] Lỗi đọc danh sách ngày:', err)
   );
 }
@@ -110,13 +201,20 @@ export async function deleteDailySheetFromFirestore(dateStr: string): Promise<vo
   const { db } = getFirebaseInstance();
   if (!db) throw new Error('Firebase chưa được cấu hình');
   await deleteDoc(doc(db, 'daily_sheets', dateStr));
+  knownSalesDates?.delete(dateStr);
+  unmarkDateCleanedInSession(dateStr);
 }
 
 // Quy tắc giữ tối đa 10 ngày có đơn: xóa ngày cũ nhất nếu vượt quá
 async function cleanupOldSalesDays(): Promise<void> {
+  if (cleanupInFlight) {
+    return cleanupInFlight;
+  }
+
   const { db } = getFirebaseInstance();
   if (!db) return;
-  try {
+
+  cleanupInFlight = (async () => {
     const snapshot = await getDocs(collection(db, 'daily_sheets'));
     const salesDates: string[] = [];
     snapshot.forEach((d) => {
@@ -124,12 +222,19 @@ async function cleanupOldSalesDays(): Promise<void> {
       if (Array.isArray(orders) && orders.length > 0) salesDates.push(d.id);
     });
     salesDates.sort();
-    const excess = salesDates.length - MAX_ACTIVE_SALES_DAYS;
-    for (const date of salesDates.slice(0, Math.max(0, excess))) {
+    const excess = Math.max(0, salesDates.length - MAX_ACTIVE_SALES_DAYS);
+    const datesToDelete = salesDates.slice(0, excess);
+    for (const date of datesToDelete) {
       await deleteDoc(doc(db, 'daily_sheets', date));
     }
-  } catch (err) {
-    console.warn('[Firebase] Lỗi dọn dẹp 10 ngày bán:', err);
+    const remainingDates = salesDates.slice(excess);
+    knownSalesDates = new Set(remainingDates);
+  })();
+
+  try {
+    await cleanupInFlight;
+  } finally {
+    cleanupInFlight = null;
   }
 }
 
@@ -152,33 +257,46 @@ export async function hasRecentBankEventHash(contentHash: string, windowMs: numb
 
 export async function fetchBankEventsFromFirestore(
   since?: string | null,
-  maxCount = MAX_BANK_EVENTS
+  maxCount = BANK_EVENTS_FILTER_LIMITS.today
 ): Promise<BankEvent[]> {
   const { db } = getFirebaseInstance();
   if (!db) throw new Error('Firebase chưa được cấu hình');
+  const safeLimit = Math.max(1, Math.min(maxCount, MAX_BANK_EVENTS));
   const col = collection(db, BANK_EVENTS_COLLECTION);
   const q = since
-    ? query(col, where('receivedAt', '>', since), orderBy('receivedAt', 'desc'), limit(maxCount))
-    : query(col, orderBy('receivedAt', 'desc'), limit(maxCount));
+    ? query(col, where('receivedAt', '>', since), orderBy('receivedAt', 'desc'), limit(safeLimit))
+    : query(col, orderBy('receivedAt', 'desc'), limit(safeLimit));
   const snap = await getDocs(q);
   return snap.docs.map((d) => ({ ...(d.data() as BankEvent), id: d.id }));
 }
 
+export interface SubscribeBankEventsOptions {
+  fromIso?: string;
+  toIso?: string;
+  maxCount: number;
+}
+
 export function subscribeBankEvents(
   onData: (events: BankEvent[]) => void,
-  onError?: (err: Error) => void,
-  maxCount = MAX_BANK_EVENTS
+  onError: ((err: Error) => void) | undefined,
+  options: SubscribeBankEventsOptions
 ): () => void {
   const { db } = getFirebaseInstance();
   if (!db) {
     onError?.(new Error('Firebase chưa được cấu hình'));
     return () => {};
   }
-  const q = query(
-    collection(db, BANK_EVENTS_COLLECTION),
-    orderBy('receivedAt', 'desc'),
-    limit(maxCount)
-  );
+  const safeLimit = Math.max(1, Math.min(options.maxCount, MAX_BANK_EVENTS));
+  const constraints: QueryConstraint[] = [];
+  if (options.fromIso) {
+    constraints.push(where('receivedAt', '>=', options.fromIso));
+  }
+  if (options.toIso) {
+    constraints.push(where('receivedAt', '<', options.toIso));
+  }
+  constraints.push(orderBy('receivedAt', 'desc'), limit(safeLimit));
+
+  const q = query(collection(db, BANK_EVENTS_COLLECTION), ...constraints);
   return onSnapshot(
     q,
     (snap) => {

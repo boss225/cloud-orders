@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { useOrder } from '@/context/OrderContext';
 import { useAuth } from '@/context/AuthContext';
 import { Dish, OrderRow } from '@/types';
+import OrderGridView from '@/components/OrderGridView';
 import {
   formatCurrency,
   roundQuantity,
@@ -17,14 +18,21 @@ import {
   Trash2, 
   Edit, 
   Search, 
-  Plus, 
-  Minus,
   X,
   Lock,
   Sun,
   Moon,
-  ChefHat
+  ChefHat,
+  LayoutGrid,
+  Table2,
+  RotateCcw,
+  ChevronDown,
 } from 'lucide-react';
+
+type ViewMode = 'table' | 'grid';
+type DeliveryFilter = 'all' | 'pending' | 'delivered';
+
+const VIEW_MODE_STORAGE_KEY = 'cloud-order:viewMode';
 
 interface Props {
   onEditRow: (row: OrderRow) => void;
@@ -178,6 +186,7 @@ export default function OrderSheetTable({
 }: Props) {
   const { 
     dailySheet, 
+    dishes,
     activeDishes, 
     sessionOrders,
     morningOrders,
@@ -191,10 +200,79 @@ export default function OrderSheetTable({
 
   const { isLoggedIn, isAdmin, openLoginModal } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
-  const tableContainerRef = useRef<HTMLDivElement>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>('table');
+  const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilter>('all');
+  const [selectedDishId, setSelectedDishId] = useState<string | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Lọc danh sách đơn thuộc ca hiện tại
-  const filteredOrders = sessionOrders.filter(order => {
+  // Khôi phục chế độ hiển thị đã lưu (mặc định luôn là 'table' trên mọi thiết bị)
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+      if (saved === 'grid' || saved === 'table') {
+        setViewMode(saved);
+      }
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }, []);
+
+  const handleChangeViewMode = useCallback((nextMode: ViewMode) => {
+    setViewMode(nextMode);
+    try {
+      window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, nextMode);
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }, []);
+
+  // Tự bỏ lọc theo món nếu món đó không còn trong menu ca hiện tại
+  useEffect(() => {
+    if (selectedDishId && !activeDishes.some((d) => d.id === selectedDishId)) {
+      setSelectedDishId(null);
+    }
+  }, [activeDishes, selectedDishId]);
+
+  const handleToggleDishFilter = useCallback((dishId: string) => {
+    setSelectedDishId((prev) => (prev === dishId ? null : dishId));
+  }, []);
+
+  const handleClearFilters = useCallback(() => {
+    setSearchTerm('');
+    setDeliveryFilter('all');
+    setSelectedDishId(null);
+  }, []);
+
+  const allDishesMap = useMemo(() => {
+    const map = new Map<string, Dish>();
+    dishes.forEach((d) => map.set(d.id, d));
+    activeDishes.forEach((d) => map.set(d.id, d));
+    return map;
+  }, [dishes, activeDishes]);
+
+  const { deliveredCount, pendingCount } = useMemo(() => {
+    let delivered = 0;
+    for (const order of sessionOrders) {
+      if (order.isDelivered) delivered += 1;
+    }
+    return {
+      deliveredCount: delivered,
+      pendingCount: sessionOrders.length - delivered,
+    };
+  }, [sessionOrders]);
+
+  const hasActiveFilters = Boolean(
+    searchTerm.trim() || deliveryFilter !== 'all' || selectedDishId
+  );
+
+  // Lọc danh sách đơn thuộc ca hiện tại theo trạng thái, món & từ khóa
+  const filteredOrders = sessionOrders.filter((order) => {
+    if (deliveryFilter === 'pending' && order.isDelivered) return false;
+    if (deliveryFilter === 'delivered' && !order.isDelivered) return false;
+    if (selectedDishId) {
+      const dishQty = roundQuantity(Number(order.items[selectedDishId] || 0));
+      if (dishQty <= 0) return false;
+    }
     if (!searchTerm.trim()) return true;
     const term = searchTerm.toLowerCase();
     return (
@@ -212,19 +290,19 @@ export default function OrderSheetTable({
     scrollToOrderId && filteredOrders.some(order => order.id === scrollToOrderId)
   );
 
-  // Tự động cuộn xuống cuối bảng sau khi tạo đơn mới thành công
+  // Tự động cuộn xuống cuối danh sách (Table hoặc Grid) sau khi tạo đơn mới thành công
   useEffect(() => {
     if (!scrollToOrderId || !hasTargetInSession) return;
 
     if (!hasTargetInFiltered) {
-      if (searchTerm) {
-        setSearchTerm('');
-      }
+      if (searchTerm) setSearchTerm('');
+      if (deliveryFilter !== 'all') setDeliveryFilter('all');
+      if (selectedDishId) setSelectedDishId(null);
       return;
     }
 
     const frameId = window.requestAnimationFrame(() => {
-      const container = tableContainerRef.current;
+      const container = scrollContainerRef.current;
       if (container) {
         const prefersReducedMotion = window.matchMedia(
           '(prefers-reduced-motion: reduce)'
@@ -243,6 +321,9 @@ export default function OrderSheetTable({
     hasTargetInSession,
     hasTargetInFiltered,
     searchTerm,
+    deliveryFilter,
+    selectedDishId,
+    viewMode,
     onScrolledToOrder,
   ]);
 
@@ -271,342 +352,519 @@ export default function OrderSheetTable({
   });
 
   const isMorning = selectedSession === 'morning';
+  const selectedDish = selectedDishId ? allDishesMap.get(selectedDishId) : null;
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 space-y-1.5 sm:space-y-2.5">
-      {/* Top Bar: Session Switcher (Ca Sáng / Ca Chiều) & Search */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 shrink-0">
-        {/* Session Switcher Tabs (Ca Sáng / Ca Chiều) */}
-        <div className="flex items-center bg-slate-200/80 rounded-xl sm:rounded-2xl border border-slate-300/80 shadow-xs">
-          <button
-            type="button"
-            onClick={() => setSelectedSession('morning')}
-            className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2 py-1 sm:p-1 rounded-xl text-fluid-xs sm:text-sm font-black transition-all ${
-              isMorning
-                ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-orange-500/30'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-            }`}
-          >
-            <Sun className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isMorning ? 'text-amber-100 animate-spin-slow' : 'text-amber-500'}`} />
-            <span>Sáng</span>
-            <span className={`px-1.5 sm:px-2 py-0.5 rounded-full text-fluid-2xs sm:text-xs font-black ${
-              isMorning 
-                ? 'bg-white/25 text-white' 
-                : 'bg-slate-300 text-slate-700'
-            }`}>
-              {morningOrders.length}
-            </span>
-          </button>
+    <div className="flex-1 flex flex-col min-h-0 space-y-1.5 sm:space-y-2">
+      {/* Top Bar: Session Switcher, View Toggle, Search & Bếp */}
+      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 shrink-0">
+        {/* Hàng 1 trên mobile: Ca Sáng/Chiều + Nút chuyển Bảng/Lưới */}
+        <div className="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2 min-w-0">
+          {/* Session Switcher Tabs (Ca Sáng / Ca Chiều) */}
+          <div className="flex-1 sm:flex-initial flex items-center bg-slate-200/80 rounded-xl sm:rounded-2xl border border-slate-300/80 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setSelectedSession('morning')}
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl text-fluid-xs sm:text-sm font-black transition-all ${
+                isMorning
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-orange-500/30'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              <Sun className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isMorning ? 'text-amber-100 animate-spin-slow' : 'text-amber-500'}`} aria-hidden="true" />
+              <span>Sáng</span>
+              <span className={`px-1.5 sm:px-2 py-0.5 rounded-full text-fluid-2xs sm:text-xs font-black tabular-nums ${
+                isMorning 
+                  ? 'bg-white/25 text-white' 
+                  : 'bg-slate-300 text-slate-700'
+              }`}>
+                {morningOrders.length}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setSelectedSession('afternoon')}
-            className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2 py-1 sm:p-1 rounded-xl text-fluid-xs sm:text-sm font-black transition-all ${
-              !isMorning
-                ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/30'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
-            }`}
+            <button
+              type="button"
+              onClick={() => setSelectedSession('afternoon')}
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl text-fluid-xs sm:text-sm font-black transition-all ${
+                !isMorning
+                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/30'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              <Moon className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${!isMorning ? 'text-indigo-200' : 'text-indigo-500'}`} aria-hidden="true" />
+              <span>Chiều</span>
+              <span className={`px-1.5 sm:px-2 py-0.5 rounded-full text-fluid-2xs sm:text-xs font-black tabular-nums ${
+                !isMorning 
+                  ? 'bg-white/25 text-white' 
+                  : 'bg-slate-300 text-slate-700'
+              }`}>
+                {afternoonOrders.length}
+              </span>
+            </button>
+          </div>
+
+          {/* View Mode Switcher: Bảng / Lưới */}
+          <div
+            role="group"
+            aria-label="Chế độ hiển thị đơn hàng"
+            className="flex items-center p-0.5 bg-slate-200/80 rounded-xl sm:rounded-2xl border border-slate-300/80 shadow-xs shrink-0"
           >
-            <Moon className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${!isMorning ? 'text-indigo-200' : 'text-indigo-500'}`} />
-            <span>Chiều</span>
-            <span className={`px-1.5 sm:px-2 py-0.5 rounded-full text-fluid-2xs sm:text-xs font-black ${
-              !isMorning 
-                ? 'bg-white/25 text-white' 
-                : 'bg-slate-300 text-slate-700'
-            }`}>
-              {afternoonOrders.length}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => handleChangeViewMode('table')}
+              aria-pressed={viewMode === 'table'}
+              aria-label="Hiển thị dạng bảng"
+              title="Dạng bảng"
+              className={`flex items-center justify-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg sm:rounded-xl text-fluid-xs font-bold transition ${
+                viewMode === 'table'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Bảng</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleChangeViewMode('grid')}
+              aria-pressed={viewMode === 'grid'}
+              aria-label="Hiển thị dạng lưới"
+              title="Dạng lưới (thẻ)"
+              className={`flex items-center justify-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg sm:rounded-xl text-fluid-xs font-bold transition ${
+                viewMode === 'grid'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Lưới</span>
+            </button>
+          </div>
         </div>
 
-        {/* Search Bar & Quick Menu Config Link */}
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-1 sm:max-w-md">
-          <div className="flex-1 flex items-center gap-1.5 sm:gap-2 bg-white px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl sm:rounded-2xl border border-slate-200 shadow-xs">
-            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 flex-shrink-0" />
+        {/* Hàng 2 trên mobile: Search Bar, Dropdown lọc trạng thái & Bếp */}
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-1 sm:max-w-xl min-w-0">
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 bg-white px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl sm:rounded-2xl border border-slate-200 shadow-xs">
+            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 flex-shrink-0" aria-hidden="true" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder={`Tìm trong ${isMorning ? 'Ca Sáng' : 'Ca Chiều'} (địa chỉ, tên)...`}
-              className="w-full text-fluid-xs sm:text-sm font-medium bg-transparent outline-none placeholder:text-slate-400"
+              className="w-full min-w-0 text-fluid-xs sm:text-sm font-medium bg-transparent outline-none placeholder:text-slate-400"
             />
             {searchTerm && (
               <button
+                type="button"
                 onClick={() => setSearchTerm('')}
                 className="p-0.5 sm:p-1 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100"
                 title="Xóa tìm kiếm"
+                aria-label="Xóa từ khóa tìm kiếm"
               >
-                <X className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                <X className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
               </button>
             )}
+          </div>
+
+          {/* Dropdown lọc trạng thái giao hàng: Tất cả / Chưa giao / Đã giao */}
+          <div className="relative shrink-0">
+            <label htmlFor="delivery-status-filter" className="sr-only">
+              Lọc theo trạng thái giao hàng
+            </label>
+            <select
+              id="delivery-status-filter"
+              name="deliveryStatus"
+              value={deliveryFilter}
+              onChange={(e) => setDeliveryFilter(e.target.value as DeliveryFilter)}
+              className={`status-filter-select whitespace-nowrap pl-2.5 pr-7 sm:pl-3 sm:pr-8 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl border text-fluid-xs sm:text-sm font-bold shadow-xs outline-none cursor-pointer transition tabular-nums min-w-[6.75rem] sm:min-w-[9rem] focus-visible:ring-2 focus-visible:ring-orange-500 ${
+                deliveryFilter === 'delivered'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:border-emerald-400'
+                  : deliveryFilter === 'pending'
+                    ? isMorning
+                      ? 'bg-orange-50 border-orange-300 text-orange-800 hover:border-orange-400'
+                      : 'bg-indigo-50 border-indigo-300 text-indigo-800 hover:border-indigo-400'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+              }`}
+              title="Lọc theo trạng thái giao hàng"
+            >
+              <option value="all">Tất cả ({sessionOrders.length})</option>
+              <option value="pending">Chưa giao ({pendingCount})</option>
+              <option value="delivered">Đã giao ({deliveredCount})</option>
+            </select>
+            <ChevronDown
+              className="status-filter-chevron pointer-events-none w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-500 absolute right-2 sm:right-2.5 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
           </div>
 
           <button
             type="button"
             onClick={onOpenKitchenSummary}
-            className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl sm:rounded-2xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-fluid-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5 shrink-0"
+            className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl sm:rounded-2xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white text-fluid-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5 shrink-0"
             title="Tổng hợp bếp"
           >
-            <ChefHat className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <ChefHat className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
             <span>Bếp</span>
           </button>
         </div>
       </div>
 
-      {/* Main Table Container */}
-      <div 
-        ref={tableContainerRef}
-        tabIndex={0}
-        role="region"
-        aria-label="Bảng đơn hàng trong ngày"
-        className="relative flex-1 min-h-0 overflow-auto rounded-xl sm:rounded-2xl border border-slate-300 bg-white shadow-sm"
-        style={{
-          height: 'calc(100dvh - 54px - 50px - 40px)',
-          maxHeight: 'calc(100dvh - 54px - 50px - 40px)'
-        }}
-      >
-        <table className="w-full text-left border-separate border-spacing-0 select-none text-fluid-xs">
-          {/* Sticky Header: Cố định head khi cuộn */}
-          <thead className="sticky top-0 z-30">
-            <tr className="bg-slate-100 text-slate-800 shadow-xs">
-              <th className="sticky left-0 z-40 py-1.5 sm:py-2.5 px-1 sm:px-2 text-center w-7 min-w-[1.75rem] max-w-[1.75rem] sm:w-10 sm:min-w-[2.5rem] sm:max-w-[2.5rem] border-b-2 border-r border-slate-300 font-black text-fluid-2xs sm:text-xs bg-slate-100">
-                STT
-              </th>
+      {/* Thanh hiển thị món đang lọc (chỉ xuất hiện khi đang lọc theo món) */}
+      {selectedDish && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedDishId(null)}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-fluid-2xs sm:text-xs font-bold border transition ${
+                isMorning
+                  ? 'bg-orange-50 text-orange-800 border-orange-300 hover:bg-orange-100'
+                  : 'bg-indigo-50 text-indigo-800 border-indigo-300 hover:bg-indigo-100'
+              }`}
+              title="Bấm để bỏ lọc theo món"
+            >
+              <span>Đang lọc món: {selectedDish.shortName}</span>
+              <X className="w-3 h-3" aria-hidden="true" />
+            </button>
 
-              {/* Address First, Customer Name Below */}
-              <th className="sticky left-7 sm:left-10 z-40 py-1.5 sm:py-2.5 px-1 sm:px-2.5 min-w-[82px] sm:min-w-[160px] border-b-2 border-r border-slate-300 bg-slate-100 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)]">
-                <span className="block text-fluid-note font-black uppercase tracking-wider text-slate-800 leading-tight">
-                  ĐỊA CHỈ
-                </span>
-                <span className="text-fluid-2xs text-slate-500 font-normal">Tên khách hàng</span>
-              </th>
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-fluid-2xs sm:text-xs font-bold text-slate-600 hover:text-slate-900 bg-slate-200/70 hover:bg-slate-200 transition"
+              title="Đặt lại tất cả bộ lọc"
+            >
+              <RotateCcw className="w-3 h-3" aria-hidden="true" />
+              <span>
+                {filteredOrders.length}/{sessionOrders.length} đơn
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
-              {/* Dynamic Food Columns matching current session menu */}
-              {activeDishes.map((dish) => (
-                <th 
-                  key={dish.id} 
-                  className="py-1.5 sm:py-2 px-0.5 sm:px-1 text-center min-w-[40px] sm:min-w-[62px] border-b-2 border-r border-slate-300 bg-slate-100"
-                  title={`${dish.name} - ${formatCurrency(dish.price || 0)}`}
-                >
-                  <div className="flex flex-col items-center justify-center">
-                    <span className="text-fluid-lg font-black text-red-700 leading-none">
-                      {dish.shortName}
-                    </span>
-                    <span className="text-fluid-2xs text-slate-600 font-bold whitespace-nowrap mt-0.5">
-                      {formatCurrency(dish.price || 0)}
-                    </span>
-                  </div>
+      {/* Main Content: Grid View hoặc Table View */}
+      {viewMode === 'grid' ? (
+        <OrderGridView
+          orders={filteredOrders}
+          totalSessionOrders={sessionOrders.length}
+          deliveredCount={deliveredCount}
+          activeDishes={activeDishes}
+          allDishesMap={allDishesMap}
+          columnTotals={columnTotals}
+          selectedDishId={selectedDishId}
+          onToggleDishFilter={handleToggleDishFilter}
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={handleClearFilters}
+          isMorning={isMorning}
+          isAdmin={isAdmin}
+          onToggleDelivered={toggleRowDelivered}
+          onEditRow={onEditRow}
+          onDeleteRow={deleteOrderRow}
+          onRequireLogin={openLoginModal}
+          scrollContainerRef={scrollContainerRef}
+        />
+      ) : (
+        <div 
+          ref={scrollContainerRef}
+          tabIndex={0}
+          role="region"
+          aria-label="Bảng đơn hàng trong ngày"
+          className="relative flex-1 min-h-0 overflow-auto rounded-xl sm:rounded-2xl border border-slate-300 bg-white shadow-sm"
+        >
+          <table className="w-full text-left border-separate border-spacing-0 select-none text-fluid-xs">
+            {/* Sticky Header: Cố định head khi cuộn */}
+            <thead className="sticky top-0 z-30">
+              <tr className="bg-slate-100 text-slate-800 shadow-xs">
+                <th className="sticky left-0 z-40 py-1.5 sm:py-2.5 px-1 sm:px-2 text-center w-7 min-w-[1.75rem] max-w-[1.75rem] sm:w-10 sm:min-w-[2.5rem] sm:max-w-[2.5rem] border-b-2 border-r border-slate-300 font-black text-fluid-2xs sm:text-xs bg-slate-100">
+                  STT
                 </th>
-              ))}
 
-              {/* NOTE column header */}
-              <th className="py-1.5 sm:py-2.5 px-1 sm:px-2.5 min-w-[74px] sm:min-w-[120px] border-b-2 border-r border-slate-300 text-fluid-note font-black uppercase text-slate-800 bg-slate-100">
-                NOTE
-              </th>
+                {/* Address First, Customer Name Below */}
+                <th className="sticky left-7 sm:left-10 z-40 py-1.5 sm:py-2.5 px-1 sm:px-2.5 min-w-[82px] sm:min-w-[160px] border-b-2 border-r border-slate-300 bg-slate-100 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)]">
+                  <span className="block text-fluid-note font-black uppercase tracking-wider text-slate-800 leading-tight">
+                    ĐỊA CHỈ
+                  </span>
+                  <span className="text-fluid-2xs text-slate-500 font-normal">Tên khách hàng</span>
+                </th>
 
-              <th className="py-1.5 sm:py-2.5 px-0.5 sm:px-1 text-center w-10 sm:w-14 border-b-2 border-r border-slate-300 text-fluid-xs font-black uppercase text-slate-800 bg-slate-100">
-                Giao
-              </th>
+                {/* Dynamic Food Columns matching current session menu */}
+                {activeDishes.map((dish) => {
+                  const isFilteredDish = selectedDishId === dish.id;
+                  return (
+                    <th 
+                      key={dish.id} 
+                      className={`py-1.5 sm:py-2 px-0.5 sm:px-1 text-center min-w-[40px] sm:min-w-[62px] border-b-2 border-r border-slate-300 transition-colors ${
+                        isFilteredDish
+                          ? isMorning
+                            ? 'bg-orange-100/90'
+                            : 'bg-indigo-100/90'
+                          : 'bg-slate-100'
+                      }`}
+                      title={`${dish.name} - ${formatCurrency(dish.price || 0)}`}
+                    >
+                      <div className="flex flex-col items-center justify-center">
+                        <span className="text-fluid-lg font-black text-red-700 leading-none">
+                          {dish.shortName}
+                        </span>
+                        <span className="text-fluid-2xs text-slate-600 font-bold whitespace-nowrap mt-0.5">
+                          {formatCurrency(dish.price || 0)}
+                        </span>
+                      </div>
+                    </th>
+                  );
+                })}
 
-              <th className="py-1.5 sm:py-2.5 px-0.5 sm:px-1 text-center w-14 sm:w-18 border-b-2 border-slate-300 text-fluid-xs font-black uppercase text-slate-800 bg-slate-100">
-                Sửa/Xóa
-              </th>
-            </tr>
-          </thead>
+                {/* NOTE column header */}
+                <th className="py-1.5 sm:py-2.5 px-1 sm:px-2.5 min-w-[74px] sm:min-w-[120px] border-b-2 border-r border-slate-300 text-fluid-note font-black uppercase text-slate-800 bg-slate-100">
+                  NOTE
+                </th>
 
-          {/* Table Body - Row Odd Xám Nhạt (Zebra striping) */}
-          <tbody>
-            {filteredOrders.length === 0 ? (
-              <tr>
-                <td colSpan={activeDishes.length + 5} style={{height: 'calc(100dvh - 240px)'}} className="py-10 sm:py-12 text-center text-slate-400 font-medium text-fluid-xs">
-                  <div className="flex flex-col items-center justify-center gap-1.5 sm:gap-2">
-                    <span className="text-xl sm:text-2xl">{isMorning ? '☀️' : '🌙'}</span>
-                    <p className="font-semibold text-slate-600">
-                      Chưa có đơn hàng nào trong {isMorning ? 'Ca Sáng' : 'Ca Chiều'} ngày này.
-                    </p>
-                    <p className="text-fluid-2xs sm:text-[0.6875rem] text-slate-400">
-                      Bấm nút (+) ở góc dưới bên phải để tạo đơn cho {isMorning ? 'Ca Sáng' : 'Ca Chiều'}!
-                    </p>
-                    {activeDishes.length === 0 && (
-                      <Link
-                        href="/menu"
-                        className="mt-2 px-3 py-1.5 rounded-xl bg-orange-100 text-orange-800 font-bold text-fluid-xs hover:bg-orange-200 transition"
-                      >
-                        Chọn món cho Menu {isMorning ? 'Sáng' : 'Chiều'} ngay &rarr;
-                      </Link>
-                    )}
+                <th className="py-1.5 sm:py-2.5 px-0.5 sm:px-1 text-center w-10 sm:w-14 border-b-2 border-r border-slate-300 text-fluid-xs font-black uppercase text-slate-800 bg-slate-100">
+                  Giao
+                </th>
+
+                <th className="py-1.5 sm:py-2.5 px-0.5 sm:px-1 text-center w-14 sm:w-18 border-b-2 border-slate-300 text-fluid-xs font-black uppercase text-slate-800 bg-slate-100">
+                  Sửa/Xóa
+                </th>
+              </tr>
+            </thead>
+
+            {/* Table Body - Row Odd Xám Nhạt (Zebra striping) */}
+            <tbody>
+              {filteredOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={activeDishes.length + 5} style={{height: 'calc(100dvh - 280px)'}} className="py-10 sm:py-12 text-center text-slate-400 font-medium text-fluid-xs">
+                    <div className="flex flex-col items-center justify-center gap-1.5 sm:gap-2">
+                      <span className="text-xl sm:text-2xl" aria-hidden="true">
+                        {hasActiveFilters ? '🔎' : isMorning ? '☀️' : '🌙'}
+                      </span>
+                      <p className="font-semibold text-slate-600">
+                        {hasActiveFilters
+                          ? 'Không tìm thấy đơn hàng nào khớp với bộ lọc hiện tại.'
+                          : `Chưa có đơn hàng nào trong ${isMorning ? 'Ca Sáng' : 'Ca Chiều'} ngày này.`}
+                      </p>
+                      {hasActiveFilters ? (
+                        <button
+                          type="button"
+                          onClick={handleClearFilters}
+                          className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold text-fluid-xs hover:bg-slate-800 transition"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Xóa tất cả bộ lọc</span>
+                        </button>
+                      ) : (
+                        <>
+                          <p className="text-fluid-2xs sm:text-[0.6875rem] text-slate-400">
+                            Bấm nút (+) ở góc dưới bên phải để tạo đơn cho {isMorning ? 'Ca Sáng' : 'Ca Chiều'}!
+                          </p>
+                          {activeDishes.length === 0 && (
+                            <Link
+                              href="/menu"
+                              className="mt-2 px-3 py-1.5 rounded-xl bg-orange-100 text-orange-800 font-bold text-fluid-xs hover:bg-orange-200 transition"
+                            >
+                              Chọn món cho Menu {isMorning ? 'Sáng' : 'Chiều'} ngay &rarr;
+                            </Link>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                filteredOrders.map((order, idx) => {
+                  const isDelivered = !!order.isDelivered;
+                  const primaryAddress = order.roomOrAddress || order.customerName || '—';
+                  const secondaryCustomer = order.roomOrAddress ? order.customerName : '';
+                  const isOddRow = idx % 2 === 1;
+                  const stickyCellBg = isDelivered
+                    ? 'bg-emerald-50'
+                    : isOddRow
+                      ? 'bg-slate-50 group-hover/row:bg-amber-50'
+                      : 'bg-white group-hover/row:bg-amber-50';
+
+                  return (
+                    <tr 
+                      key={order.id} 
+                      className={`group/row transition-colors ${
+                        isDelivered 
+                          ? 'bg-emerald-50/60' 
+                          : isOddRow 
+                            ? 'bg-slate-50/90 hover:bg-amber-50/40' 
+                            : 'bg-white hover:bg-amber-50/40'
+                      }`}
+                    >
+                      {/* STT */}
+                      <td className={`sticky left-0 z-20 py-1 sm:py-1.5 px-1 sm:px-1.5 w-7 min-w-[1.75rem] max-w-[1.75rem] sm:w-10 sm:min-w-[2.5rem] sm:max-w-[2.5rem] text-center font-bold text-slate-600 border-b border-r border-slate-200 text-fluid-xs transition-colors ${stickyCellBg}`}>
+                        {order.stt || idx + 1}
+                      </td>
+
+                      {/* Address First, Customer Name Below */}
+                      <td className={`sticky left-7 sm:left-10 z-20 py-1 sm:py-1.5 px-1 sm:px-2.5 border-b border-r border-slate-300 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] transition-colors ${stickyCellBg}`}>
+                        <div className="flex flex-col justify-center">
+                          <span className="font-black text-fluid-address text-slate-900 leading-tight">
+                            {primaryAddress}
+                          </span>
+                          {secondaryCustomer && (
+                            <span className="text-fluid-2xs text-slate-500 font-medium mt-0.5 leading-tight">
+                              {secondaryCustomer}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Food Quantity Cells: Hover/Focus hiển thị ô nhập số thập phân + hai nút - và + */}
+                      {activeDishes.map((dish) => (
+                        <EditableQuantityCell
+                          key={dish.id}
+                          orderId={order.id}
+                          dish={dish}
+                          qty={order.items[dish.id] || 0}
+                          isAdmin={isAdmin}
+                          isLoggedIn={isLoggedIn}
+                          isDelivered={isDelivered}
+                          onChangeQty={quickChangeCell}
+                          onRequireLogin={openLoginModal}
+                        />
+                      ))}
+
+                      {/* NOTE Column */}
+                      <td className="py-1 sm:py-1.5 px-1 sm:px-2.5 border-b border-r border-slate-200">
+                        {order.extraNote ? (
+                          <span className="inline-block px-1 sm:px-2 py-0.5 rounded-md text-fluid-note font-semibold bg-amber-50 text-amber-900 border border-amber-200/80 leading-tight sm:leading-snug">
+                            {order.extraNote}
+                          </span>
+                        ) : (
+                          <span className="text-slate-300 italic text-fluid-2xs sm:text-[0.6875rem]">—</span>
+                        )}
+                      </td>
+
+                      {/* Delivered Checkmark (Chỉ Admin mới có quyền tích) */}
+                      <td className="py-1 sm:py-1.5 px-0.5 sm:px-1 text-center border-b border-r border-slate-200">
+                        <button
+                          type="button"
+                          onClick={isAdmin ? () => toggleRowDelivered(order.id) : openLoginModal}
+                          disabled={!isAdmin}
+                          aria-pressed={isDelivered}
+                          aria-label={isDelivered ? `Đã giao đơn ${primaryAddress}` : `Đánh dấu đã giao đơn ${primaryAddress}`}
+                          className={`w-6 h-6 sm:w-7 sm:h-7 mx-auto rounded-lg flex items-center justify-center transition ${
+                            !isAdmin
+                              ? 'opacity-30 cursor-not-allowed bg-slate-100 border border-slate-200 text-slate-300'
+                              : isDelivered 
+                                ? 'bg-emerald-500 text-white shadow-xs active:scale-90' 
+                                : 'border-2 border-slate-300 hover:border-emerald-500 text-slate-300 hover:text-emerald-500 bg-white active:scale-90'
+                          }`}
+                          title={!isAdmin ? 'Chỉ tài khoản Admin mới có quyền đánh dấu đã giao' : isDelivered ? 'Đã giao' : 'Chưa giao (bấm để tích)'}
+                        >
+                          <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[3]" aria-hidden="true" />
+                        </button>
+                      </td>
+
+                      {/* Actions (Edit / Delete) - Ẩn khi đã giao, chỉ Admin mới có quyền */}
+                      <td className="py-1 sm:py-1.5 px-0.5 sm:px-1 text-center border-b border-slate-200">
+                        {!isDelivered && (
+                          <div className="flex items-center justify-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={isAdmin ? () => onEditRow(order) : openLoginModal}
+                              disabled={!isAdmin}
+                              aria-label={`Sửa đơn ${primaryAddress}`}
+                              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center transition ${
+                                !isAdmin
+                                  ? 'opacity-25 cursor-not-allowed text-slate-300'
+                                  : 'text-slate-500 hover:text-orange-600 hover:bg-orange-100/70 active:scale-90'
+                              }`}
+                              title={!isAdmin ? 'Chỉ tài khoản Admin mới có quyền sửa đơn' : 'Sửa đơn'}
+                            >
+                              <Edit className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5]" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={isAdmin ? () => {
+                                if (confirm(`Xóa đơn "${primaryAddress}"?`)) {
+                                  deleteOrderRow(order.id);
+                                }
+                              } : openLoginModal}
+                              disabled={!isAdmin}
+                              aria-label={`Xóa đơn ${primaryAddress}`}
+                              className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center transition ${
+                                !isAdmin
+                                  ? 'opacity-25 cursor-not-allowed text-slate-300'
+                                  : 'text-slate-400 hover:text-red-600 hover:bg-red-50 active:scale-90'
+                              }`}
+                              title={!isAdmin ? 'Chỉ tài khoản Admin mới có quyền xóa đơn' : 'Xóa đơn'}
+                            >
+                              <Trash2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5]" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+
+            {/* Sticky Bottom: Cố định Footer Tổng Bếp Làm khi cuộn (bấm số để lọc theo món) */}
+            <tbody className="sticky bottom-0 z-30">
+              <tr className="bg-slate-100 text-slate-900 shadow-xs">
+                <td colSpan={2} className="sticky left-0 z-40 py-1.5 sm:py-2.5 px-1.5 sm:px-2.5 font-black text-fluid-xs uppercase tracking-wider border-t-2 border-r border-slate-300 bg-slate-100 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)]">
+                  <div className="flex items-center gap-2">
+                    <span className="flex items-center gap-1 sm:gap-1.5">
+                      {isMorning ? <Sun className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-500" aria-hidden="true" /> : <Moon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-indigo-600" aria-hidden="true" />}
+                    </span>
+                    <span className={`text-fluid-xs font-black tabular-nums ${isMorning ? 'text-orange-700' : 'text-indigo-700'}`}>
+                      {sessionOrders.length} đơn
+                    </span>
                   </div>
                 </td>
-              </tr>
-            ) : (
-              filteredOrders.map((order, idx) => {
-                const isDelivered = !!order.isDelivered;
-                const primaryAddress = order.roomOrAddress || order.customerName || '—';
-                const secondaryCustomer = order.roomOrAddress ? order.customerName : '';
-                const isOddRow = idx % 2 === 1;
-                const stickyCellBg = isDelivered
-                  ? 'bg-emerald-50'
-                  : isOddRow
-                    ? 'bg-slate-50 group-hover/row:bg-amber-50'
-                    : 'bg-white group-hover/row:bg-amber-50';
 
-                return (
-                  <tr 
-                    key={order.id} 
-                    className={`group/row transition-colors ${
-                      isDelivered 
-                        ? 'bg-emerald-50/60' 
-                        : isOddRow 
-                          ? 'bg-slate-50/90 hover:bg-amber-50/40' 
-                          : 'bg-white hover:bg-amber-50/40'
-                    }`}
-                  >
-                    {/* STT */}
-                    <td className={`sticky left-0 z-20 py-1 sm:py-1.5 px-1 sm:px-1.5 w-7 min-w-[1.75rem] max-w-[1.75rem] sm:w-10 sm:min-w-[2.5rem] sm:max-w-[2.5rem] text-center font-bold text-slate-600 border-b border-r border-slate-200 text-fluid-xs transition-colors ${stickyCellBg}`}>
-                      {order.stt || idx + 1}
-                    </td>
-
-                    {/* Address First, Customer Name Below */}
-                    <td className={`sticky left-7 sm:left-10 z-20 py-1 sm:py-1.5 px-1 sm:px-2.5 border-b border-r border-slate-300 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] transition-colors ${stickyCellBg}`}>
-                      <div className="flex flex-col justify-center">
-                        <span className="font-black text-fluid-address text-slate-900 leading-tight">
-                          {primaryAddress}
-                        </span>
-                        {secondaryCustomer && (
-                          <span className="text-fluid-2xs text-slate-500 font-medium mt-0.5 leading-tight">
-                            {secondaryCustomer}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Food Quantity Cells: Hover/Focus hiển thị ô nhập số thập phân + hai nút - và + */}
-                    {activeDishes.map((dish) => (
-                      <EditableQuantityCell
-                        key={dish.id}
-                        orderId={order.id}
-                        dish={dish}
-                        qty={order.items[dish.id] || 0}
-                        isAdmin={isAdmin}
-                        isLoggedIn={isLoggedIn}
-                        isDelivered={isDelivered}
-                        onChangeQty={quickChangeCell}
-                        onRequireLogin={openLoginModal}
-                      />
-                    ))}
-
-                    {/* NOTE Column */}
-                    <td className="py-1 sm:py-1.5 px-1 sm:px-2.5 border-b border-r border-slate-200">
-                      {order.extraNote ? (
-                        <span className="inline-block px-1 sm:px-2 py-0.5 rounded-md text-fluid-note font-semibold bg-amber-50 text-amber-900 border border-amber-200/80 leading-tight sm:leading-snug">
-                          {order.extraNote}
-                        </span>
-                      ) : (
-                        <span className="text-slate-300 italic text-fluid-2xs sm:text-[0.6875rem]">—</span>
-                      )}
-                    </td>
-
-                    {/* Delivered Checkmark (Chỉ Admin mới có quyền tích) */}
-                    <td className="py-1 sm:py-1.5 px-0.5 sm:px-1 text-center border-b border-r border-slate-200">
+                {/* Column Totals for each dish (bấm để lọc nhanh đơn có món đó) */}
+                {activeDishes.map((dish) => {
+                  const total = columnTotals[dish.id] || 0;
+                  const isFilteredDish = selectedDishId === dish.id;
+                  return (
+                    <td 
+                      key={dish.id} 
+                      className={`py-1.5 sm:py-2.5 px-0.5 text-center border-t-2 border-r border-slate-300 transition-colors ${
+                        isFilteredDish
+                          ? isMorning
+                            ? 'bg-orange-100/90'
+                            : 'bg-indigo-100/90'
+                          : 'bg-slate-100'
+                      }`}
+                    >
                       <button
-                        onClick={isAdmin ? () => toggleRowDelivered(order.id) : openLoginModal}
-                        disabled={!isAdmin}
-                        className={`w-6 h-6 sm:w-7 sm:h-7 mx-auto rounded-lg flex items-center justify-center transition ${
-                          !isAdmin
-                            ? 'opacity-30 cursor-not-allowed bg-slate-100 border border-slate-200 text-slate-300'
-                            : isDelivered 
-                              ? 'bg-emerald-500 text-white shadow-xs active:scale-90' 
-                              : 'border-2 border-slate-300 hover:border-emerald-500 text-slate-300 hover:text-emerald-500 bg-white active:scale-90'
+                        type="button"
+                        onClick={() => handleToggleDishFilter(dish.id)}
+                        aria-pressed={isFilteredDish}
+                        title={`${isFilteredDish ? 'Bỏ lọc' : 'Lọc đơn có'} ${dish.name} (${formatQuantity(total)} phần)`}
+                        className={`inline-block px-1 sm:px-1.5 py-0.5 rounded-md text-fluid-sm font-black tabular-nums transition active:scale-90 ${
+                          isFilteredDish
+                            ? isMorning
+                              ? 'bg-orange-600 text-white ring-2 ring-orange-400 ring-offset-1 shadow-xs'
+                              : 'bg-indigo-600 text-white ring-2 ring-indigo-400 ring-offset-1 shadow-xs'
+                            : total > 0 
+                              ? (isMorning ? 'bg-orange-600 hover:bg-orange-700 text-white shadow-xs' : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs')
+                              : 'text-slate-400 hover:text-slate-600'
                         }`}
-                        title={!isAdmin ? 'Chỉ tài khoản Admin mới có quyền đánh dấu đã giao' : isDelivered ? 'Đã giao' : 'Chưa giao (bấm để tích)'}
                       >
-                        <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[3]" />
+                        {formatQuantity(total)}
                       </button>
                     </td>
+                  );
+                })}
 
-                    {/* Actions (Edit / Delete) - Ẩn khi đã giao, chỉ Admin mới có quyền */}
-                    <td className="py-1 sm:py-1.5 px-0.5 sm:px-1 text-center border-b border-slate-200">
-                      {!isDelivered && (
-                        <div className="flex items-center justify-center gap-0.5">
-                          <button
-                            onClick={isAdmin ? () => onEditRow(order) : openLoginModal}
-                            disabled={!isAdmin}
-                            className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center transition ${
-                              !isAdmin
-                                ? 'opacity-25 cursor-not-allowed text-slate-300'
-                                : 'text-slate-500 hover:text-orange-600 hover:bg-orange-100/70 active:scale-90'
-                            }`}
-                            title={!isAdmin ? 'Chỉ tài khoản Admin mới có quyền sửa đơn' : 'Sửa đơn'}
-                          >
-                            <Edit className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5]" />
-                          </button>
-                          <button
-                            onClick={isAdmin ? () => {
-                              if (confirm(`Xóa đơn "${primaryAddress}"?`)) {
-                                deleteOrderRow(order.id);
-                              }
-                            } : openLoginModal}
-                            disabled={!isAdmin}
-                            className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center transition ${
-                              !isAdmin
-                                ? 'opacity-25 cursor-not-allowed text-slate-300'
-                                : 'text-slate-400 hover:text-red-600 hover:bg-red-50 active:scale-90'
-                            }`}
-                            title={!isAdmin ? 'Chỉ tài khoản Admin mới có quyền xóa đơn' : 'Xóa đơn'}
-                          >
-                            <Trash2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5]" />
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-
-          {/* Sticky Bottom: Cố định Footer Tổng Bếp Làm khi cuộn */}
-          <tbody className="sticky bottom-0 z-30">
-            <tr className="bg-slate-100 text-slate-900 shadow-xs">
-              <td colSpan={2} className="sticky left-0 z-40 py-1.5 sm:py-2.5 px-1.5 sm:px-2.5 font-black text-fluid-xs uppercase tracking-wider border-t-2 border-r border-slate-300 bg-slate-100 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)]">
-                <div className="flex items-center gap-2">
-                  <span className="flex items-center gap-1 sm:gap-1.5">
-                    {isMorning ? <Sun className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-500" /> : <Moon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-indigo-600" />}
+                <td colSpan={3} className="py-1.5 sm:py-2.5 px-1.5 sm:px-2 text-right border-t-2 border-slate-300 bg-slate-100">
+                  <span className="text-fluid-2xs sm:text-[0.6875rem] text-slate-500 font-semibold">
+                    {isMorning ? '☀️ Ca Sáng' : '🌙 Ca Chiều'}
                   </span>
-                  <span className={`text-fluid-xs font-black ${isMorning ? 'text-orange-700' : 'text-indigo-700'}`}>
-                    {sessionOrders.length} đơn
-                  </span>
-                </div>
-              </td>
-
-              {/* Column Totals for each dish */}
-              {activeDishes.map((dish) => {
-                const total = columnTotals[dish.id] || 0;
-                return (
-                  <td 
-                    key={dish.id} 
-                    className="py-1.5 sm:py-2.5 px-0.5 text-center border-t-2 border-r border-slate-300 bg-slate-100"
-                  >
-                    <span className={`inline-block px-1 sm:px-1.5 py-0.5 rounded-md text-fluid-sm font-black ${
-                      total > 0 
-                        ? (isMorning ? 'bg-orange-600 text-white shadow-xs' : 'bg-indigo-600 text-white shadow-xs')
-                        : 'text-slate-400'
-                    }`}>
-                      {formatQuantity(total)}
-                    </span>
-                  </td>
-                );
-              })}
-
-              <td colSpan={3} className="py-1.5 sm:py-2.5 px-1.5 sm:px-2 text-right border-t-2 border-slate-300 bg-slate-100">
-                <span className="text-fluid-2xs sm:text-[0.6875rem] text-slate-500 font-semibold">
-                  {isMorning ? '☀️ Ca Sáng' : '🌙 Ca Chiều'}
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

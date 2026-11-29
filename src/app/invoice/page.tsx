@@ -3,34 +3,56 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
-  Calendar,
   Check,
   ChevronLeft,
   ChevronRight,
   Cloud,
   CloudOff,
   Copy,
-  Database,
   Receipt,
   Search,
   Trash2,
-  Wallet,
   X,
 } from 'lucide-react';
 import { BankEvent } from '@/lib/bankNotification';
 import {
-  MAX_BANK_EVENTS,
+  BankEventsRangeFilter,
+  BANK_EVENTS_FILTER_LIMITS,
   subscribeBankEvents,
   deleteBankEventFromFirestore,
   clearBankEventsInFirestore,
 } from '@/lib/firestoreSync';
 import { useAuth } from '@/context/AuthContext';
 
-type DateRangeFilter = 'all' | 'today' | 'yesterday' | '7d';
-
-const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
+const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 const DEFAULT_PAGE_SIZE = 20;
 const ABOVE_FOLD_ROW_COUNT = 12;
+
+function getDateRangeQuery(range: BankEventsRangeFilter): {
+  fromIso: string;
+  toIso?: string;
+  maxCount: number;
+} {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const maxCount = BANK_EVENTS_FILTER_LIMITS[range];
+
+  if (range === 'today') {
+    return { fromIso: startOfToday.toISOString(), maxCount };
+  }
+  if (range === 'yesterday') {
+    const startOfYesterday = new Date(startOfToday);
+    startOfYesterday.setDate(startOfYesterday.getDate() - 1);
+    return {
+      fromIso: startOfYesterday.toISOString(),
+      toIso: startOfToday.toISOString(),
+      maxCount,
+    };
+  }
+  const startOf7Days = new Date(startOfToday);
+  startOf7Days.setDate(startOf7Days.getDate() - 6);
+  return { fromIso: startOf7Days.toISOString(), maxCount };
+}
 
 const vnd = (n: number | null | undefined) =>
   n == null ? '—' : n.toLocaleString('vi-VN') + 'đ';
@@ -113,14 +135,14 @@ export default function InvoicePage() {
 
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
-  const [dateRange, setDateRange] = useState<DateRangeFilter>('all');
+  const [dateRange, setDateRange] = useState<BankEventsRangeFilter>('today');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const listTopRef = useRef<HTMLDivElement>(null);
 
-  // Lắng nghe realtime từ Firebase Firestore
+  // Lắng nghe realtime từ Firebase Firestore theo bộ lọc ngày (Hôm nay / Hôm qua: 100, 7 ngày: 400)
   useEffect(() => {
     if (!isLoggedIn) {
       setEvents([]);
@@ -131,6 +153,7 @@ export default function InvoicePage() {
     setIsLoading(true);
     setStatus({ type: 'idle', msg: 'Đang kết nối Firebase...' });
 
+    const rangeQuery = getDateRangeQuery(dateRange);
     const unsubscribe = subscribeBankEvents(
       (remote) => {
         setEvents(remote);
@@ -144,10 +167,11 @@ export default function InvoicePage() {
         setIsLoading(false);
         setStatus({ type: 'err', msg: `Lỗi Firebase: ${err.message}` });
       },
+      rangeQuery,
     );
 
     return () => unsubscribe();
-  }, [isLoggedIn]);
+  }, [isLoggedIn, dateRange]);
 
   // Tự huỷ trạng thái xác nhận xoá sau 3.5 giây
   useEffect(() => {
@@ -156,69 +180,33 @@ export default function InvoicePage() {
     return () => window.clearTimeout(timer);
   }, [confirmDeleteId]);
 
-  const { todayKey, yesterdayKey, sevenDaysCutoffKey } = useMemo(() => {
+  const { todayKey, yesterdayKey } = useMemo(() => {
     const now = new Date();
     const today = toLocalDateKey(now);
     const yest = new Date(now);
     yest.setDate(now.getDate() - 1);
-    const week = new Date(now);
-    week.setDate(now.getDate() - 6);
     return {
       todayKey: today,
       yesterdayKey: toLocalDateKey(yest),
-      sevenDaysCutoffKey: toLocalDateKey(week),
     };
-  }, [events.length]);
+  }, [events.length, dateRange]);
 
-  // Thống kê nhanh hôm nay (tính từ toàn bộ events)
-  const todayStats = useMemo(() => {
-    let total = 0;
-    let count = 0;
-    for (const e of events) {
-      if (getDateKeyFromIso(e.receivedAt) !== todayKey) continue;
-      count++;
-      if (!e.duplicate && e.direction === 'in') {
-        total += e.amount || 0;
-      }
-    }
-    return { total, count };
-  }, [events, todayKey]);
-
-  // Danh sách sau khi lọc theo ngày + từ khoá
+  // Danh sách sau khi lọc theo từ khoá (khoảng ngày đã lọc trực tiếp trên Firestore)
   const filtered = useMemo(() => {
     const rawQ = deferredQuery.trim();
-    const normQ = rawQ ? removeVietnameseTones(rawQ) : '';
+    if (!rawQ) return events;
+    const normQ = removeVietnameseTones(rawQ);
     const digitsQ = rawQ.replace(/[^\d]/g, '');
 
     return events.filter((e) => {
-      if (dateRange !== 'all') {
-        const key = getDateKeyFromIso(e.receivedAt);
-        if (dateRange === 'today' && key !== todayKey) return false;
-        if (dateRange === 'yesterday' && key !== yesterdayKey) return false;
-        if (dateRange === '7d' && (key === 'unknown' || key < sevenDaysCutoffKey)) return false;
-      }
-
-      if (normQ) {
-        const haystack = removeVietnameseTones(
-          `${e.content ?? ''} ${e.raw ?? ''} ${e.orderCode ?? ''} ${e.bank ?? ''} ${e.account ?? ''}`,
-        );
-        const amountMatch =
-          digitsQ.length >= 2 && e.amount != null && String(e.amount).includes(digitsQ);
-        if (!haystack.includes(normQ) && !amountMatch) return false;
-      }
-
-      return true;
+      const haystack = removeVietnameseTones(
+        `${e.content ?? ''} ${e.raw ?? ''} ${e.orderCode ?? ''} ${e.bank ?? ''} ${e.account ?? ''}`,
+      );
+      const amountMatch =
+        digitsQ.length >= 2 && e.amount != null && String(e.amount).includes(digitsQ);
+      return haystack.includes(normQ) || amountMatch;
     });
-  }, [events, deferredQuery, dateRange, todayKey, yesterdayKey, sevenDaysCutoffKey]);
-
-  const totalIn = useMemo(() => {
-    let tin = 0;
-    for (const e of filtered) {
-      if (e.duplicate) continue;
-      if (e.direction === 'in') tin += e.amount || 0;
-    }
-    return tin;
-  }, [filtered]);
+  }, [events, deferredQuery]);
 
   // Tổng theo từng ngày trong tập kết quả đang lọc (để hiển thị trên tiêu đề nhóm ngày)
   const daySubtotals = useMemo(() => {
@@ -333,7 +321,7 @@ export default function InvoicePage() {
 
   const clearAll = async () => {
     if (busy || events.length === 0) return;
-    if (!confirm(`Xoá toàn bộ ${events.length} tin biến động số dư đang lưu trên Firebase?`)) return;
+    if (!confirm('Xoá toàn bộ tin biến động số dư đang lưu trên Firebase?')) return;
     setBusy(true);
     try {
       await clearBankEventsInFirestore();
@@ -345,17 +333,17 @@ export default function InvoicePage() {
     }
   };
 
-  const rangeOptions: { id: DateRangeFilter; label: string }[] = [
-    { id: 'all', label: 'Tất cả' },
+  const rangeOptions: { id: BankEventsRangeFilter; label: string }[] = [
     { id: 'today', label: 'Hôm nay' },
     { id: 'yesterday', label: 'Hôm qua' },
     { id: '7d', label: '7 ngày' },
   ];
 
-  const storagePct = Math.min(100, Math.round((events.length / MAX_BANK_EVENTS) * 100));
   const rangeStart = filtered.length === 0 ? 0 : pageStartIndex + 1;
   const rangeEnd = Math.min(filtered.length, pageStartIndex + paginatedEvents.length);
-  const hasActiveFilter = dateRange !== 'all' || query.trim().length > 0;
+  const hasSearchQuery = query.trim().length > 0;
+  const emptyRangeLabel =
+    dateRange === 'today' ? 'hôm nay' : dateRange === 'yesterday' ? 'hôm qua' : 'trong 7 ngày qua';
 
   return (
     <div className="max-w-6xl w-full mx-auto px-2.5 sm:px-6 py-3 sm:py-6 space-y-3 sm:space-y-4">
@@ -406,89 +394,6 @@ export default function InvoicePage() {
             {copiedApi ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copiedApi ? 'Đã copy!' : 'Copy API'}</span>
           </button>
-        </div>
-      </div>
-
-      {/* Summary Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-        {/* Tổng tiền vào theo bộ lọc */}
-        <div className="col-span-2 sm:col-span-1 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-fluid-xs font-semibold text-slate-500">
-              Tổng tiền vào {hasActiveFilter ? '(đang lọc)' : ''}
-            </div>
-            <div className="font-extrabold text-fluid-2xl text-emerald-600 tabular-nums mt-0.5 truncate">
-              {vnd(totalIn)}
-            </div>
-            <div className="text-fluid-2xs text-slate-400 mt-0.5 tabular-nums">
-              {filtered.length} giao dịch
-              {hasActiveFilter && filtered.length !== events.length ? ` / ${events.length} tổng` : ''}
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-            <Wallet className="w-5 h-5" />
-          </div>
-        </div>
-
-        {/* Hôm nay (bấm để lọc nhanh) */}
-        <button
-          type="button"
-          onClick={() => setDateRange((curr) => (curr === 'today' ? 'all' : 'today'))}
-          className={`text-left rounded-2xl border p-3.5 sm:p-4 flex items-center justify-between gap-2.5 transition shadow-sm ${
-            dateRange === 'today'
-              ? 'bg-orange-50/70 border-orange-300 ring-2 ring-orange-200/70'
-              : 'bg-white border-slate-200/80 hover:border-orange-200 hover:bg-orange-50/30'
-          }`}
-          title={dateRange === 'today' ? 'Bấm để xem tất cả ngày' : 'Bấm để lọc nhanh giao dịch hôm nay'}
-        >
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-fluid-xs font-semibold text-slate-500">
-              <span>Hôm nay</span>
-              {dateRange === 'today' && (
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-orange-500 text-white">
-                  Đang lọc
-                </span>
-              )}
-            </div>
-            <div className="font-extrabold text-fluid-lg sm:text-fluid-xl text-slate-900 tabular-nums mt-0.5 truncate">
-              {vnd(todayStats.total)}
-            </div>
-            <div className="text-fluid-2xs text-slate-400 mt-0.5 tabular-nums">
-              {todayStats.count} giao dịch
-            </div>
-          </div>
-          <div
-            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-              dateRange === 'today' ? 'bg-orange-500 text-white' : 'bg-amber-50 text-amber-600'
-            }`}
-          >
-            <Calendar className="w-4 h-4" />
-          </div>
-        </button>
-
-        {/* Bộ nhớ Firebase */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 sm:p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-fluid-xs font-semibold text-slate-500">Lưu trữ</span>
-            <Database className="w-4 h-4 text-slate-400 shrink-0" />
-          </div>
-          <div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="font-extrabold text-fluid-lg sm:text-fluid-xl text-slate-900 tabular-nums">
-                {events.length}
-                <span className="text-fluid-xs font-semibold text-slate-400">/{MAX_BANK_EVENTS}</span>
-              </span>
-              <span className="text-fluid-2xs font-bold text-slate-400 tabular-nums">{storagePct}%</span>
-            </div>
-            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
-              <div
-                className={`h-full rounded-full transition-all ${
-                  storagePct >= 85 ? 'bg-amber-500' : 'bg-emerald-500'
-                }`}
-                style={{ width: `${storagePct}%` }}
-              />
-            </div>
-          </div>
         </div>
       </div>
 
@@ -556,16 +461,13 @@ export default function InvoicePage() {
                 );
               })}
 
-              {hasActiveFilter && (
+              {hasSearchQuery && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setQuery('');
-                    setDateRange('all');
-                  }}
+                  onClick={() => setQuery('')}
                   className="px-2 py-1 rounded-lg text-fluid-xs font-semibold text-orange-600 hover:bg-orange-50 transition"
                 >
-                  Đặt lại
+                  Xoá tìm kiếm
                 </button>
               )}
             </div>
@@ -614,26 +516,27 @@ export default function InvoicePage() {
               <Receipt className="w-6 h-6" />
             </div>
             <p className="text-fluid-sm font-semibold text-slate-700">
-              {hasActiveFilter
+              {hasSearchQuery
                 ? 'Không tìm thấy giao dịch phù hợp'
-                : 'Chưa có tin nhắn biến động số dư nào'}
+                : `Chưa có giao dịch nào ${emptyRangeLabel}`}
             </p>
             <p className="text-fluid-xs text-slate-400 mt-1">
-              {hasActiveFilter
-                ? 'Thử đổi từ khoá hoặc mở rộng khoảng thời gian lọc.'
-                : 'Chuyển khoản thử có chứa KOVQR để kiểm tra đồng bộ từ thiết bị.'}
+              {hasSearchQuery
+                ? 'Thử đổi từ khoá hoặc chuyển sang khoảng thời gian khác.'
+                : dateRange === 'today'
+                  ? 'Chuyển khoản thử có chứa KOVQR để kiểm tra đồng bộ từ thiết bị.'
+                  : 'Thử chọn khoảng thời gian khác để xem các giao dịch đã nhận.'}
             </p>
-            {hasActiveFilter && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  setDateRange('all');
-                }}
-                className="mt-3 px-3.5 py-1.5 rounded-xl bg-orange-50 text-orange-700 hover:bg-orange-100 text-fluid-xs font-bold transition"
-              >
-                Xem tất cả giao dịch
-              </button>
+            {hasSearchQuery && (
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="px-3.5 py-1.5 rounded-xl bg-orange-50 text-orange-700 hover:bg-orange-100 text-fluid-xs font-bold transition"
+                >
+                  Xoá từ khoá tìm kiếm
+                </button>
+              </div>
             )}
           </div>
         ) : (
