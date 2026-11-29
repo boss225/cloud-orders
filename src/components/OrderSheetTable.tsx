@@ -355,7 +355,7 @@ export default function OrderSheetTable({
   const selectedDish = selectedDishId ? allDishesMap.get(selectedDishId) : null;
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 space-y-1.5 sm:space-y-2">
+    <div className="flex-1 flex flex-col min-h-0 gap-1.5 sm:gap-2">
       {/* Top Bar: Session Switcher, View Toggle, Search & Bếp */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 shrink-0">
         {/* Hàng 1 trên mobile: Ca Sáng/Chiều + Nút chuyển Bảng/Lưới */}
@@ -570,7 +570,7 @@ export default function OrderSheetTable({
           tabIndex={0}
           role="region"
           aria-label="Bảng đơn hàng trong ngày"
-          className="relative flex-1 min-h-0 overflow-auto rounded-xl sm:rounded-2xl border border-slate-300 bg-white shadow-sm"
+          className="relative flex-1 min-h-0 mb-[30px] overflow-auto rounded-xl sm:rounded-2xl border border-slate-300 bg-white shadow-sm"
         >
           <table className="w-full text-left border-separate border-spacing-0 select-none text-fluid-xs">
             {/* Sticky Header: Cố định head khi cuộn */}
@@ -634,7 +634,7 @@ export default function OrderSheetTable({
             <tbody>
               {filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={activeDishes.length + 5} style={{height: 'calc(100dvh - 280px)'}} className="py-10 sm:py-12 text-center text-slate-400 font-medium text-fluid-xs">
+                  <td colSpan={activeDishes.length + 5} style={{height: 'calc(100dvh - 310px)'}} className="py-10 sm:py-12 text-center text-slate-400 font-medium text-fluid-xs">
                     <div className="flex flex-col items-center justify-center gap-1.5 sm:gap-2">
                       <span className="text-xl sm:text-2xl" aria-hidden="true">
                         {hasActiveFilters ? '🔎' : isMorning ? '☀️' : '🌙'}
@@ -696,7 +696,7 @@ export default function OrderSheetTable({
                     >
                       {/* STT */}
                       <td className={`sticky left-0 z-20 py-1 sm:py-1.5 px-1 sm:px-1.5 w-7 min-w-[1.75rem] max-w-[1.75rem] sm:w-10 sm:min-w-[2.5rem] sm:max-w-[2.5rem] text-center font-bold text-slate-600 border-b border-r border-slate-200 text-fluid-xs transition-colors ${stickyCellBg}`}>
-                        {order.stt || idx + 1}
+                        {idx + 1}
                       </td>
 
                       {/* Address First, Customer Name Below */}
