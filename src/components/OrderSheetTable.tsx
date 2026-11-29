@@ -477,7 +477,7 @@ export default function OrderSheetTable({
               name="deliveryStatus"
               value={deliveryFilter}
               onChange={(e) => setDeliveryFilter(e.target.value as DeliveryFilter)}
-              className={`status-filter-select whitespace-nowrap pl-2.5 pr-7 sm:pl-3 sm:pr-8 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl border text-fluid-xs sm:text-sm font-bold shadow-xs outline-none cursor-pointer transition tabular-nums min-w-[6.75rem] sm:min-w-[9rem] focus-visible:ring-2 focus-visible:ring-orange-500 ${
+              className={`status-filter-select whitespace-nowrap pl-2.5 pr-2 sm:pl-3 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl border text-fluid-xs sm:text-sm font-bold shadow-xs outline-none cursor-pointer transition tabular-nums min-w-[6.7rem] sm:min-w-[7rem] focus-visible:ring-2 focus-visible:ring-orange-500 ${
                 deliveryFilter === 'delivered'
                   ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:border-emerald-400'
                   : deliveryFilter === 'pending'

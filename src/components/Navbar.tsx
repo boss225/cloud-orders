@@ -76,11 +76,13 @@ export default function Navbar() {
       <div className="w-max min-w-full px-2 sm:px-6 py-1.5 sm:py-2.5 flex items-center justify-between gap-1.5 sm:gap-2">
         {/* Brand & Nav */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          <Link href="/" className="flex items-center gap-2 group">
-            <img 
-              src="/logo.png" 
-              alt="Cloud Order" 
-              className="w-7 h-7 sm:w-9 sm:h-9 rounded-xl object-cover shadow-xs border border-orange-200/60"
+          <Link href="/" className="flex items-center gap-2 shrink-0 group">
+            <img
+              src="/logo.png"
+              alt="Nhà Mây - Cloud Order"
+              width={44}
+              height={44}
+              className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-black object-contain shrink-0 shadow-xs border border-slate-900/15 transition-transform group-hover:scale-[1.03]"
             />
           </Link>
 

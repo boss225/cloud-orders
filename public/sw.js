@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cloud-order-v1';
+const CACHE_NAME = 'cloud-order-v2';
 const ASSETS_TO_CACHE = [
   '/',
   '/manifest.json',
