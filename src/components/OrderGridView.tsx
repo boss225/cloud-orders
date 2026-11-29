@@ -122,7 +122,7 @@ export default function OrderGridView({
         tabIndex={0}
         role="region"
         aria-label="Danh sách đơn hàng dạng lưới"
-        className="order-grid-scroll flex-1 min-h-0 overflow-y-auto p-1.5 sm:p-3 pb-20 sm:pb-24"
+        className="order-grid-scroll flex-1 min-h-0 overflow-y-auto overscroll-contain p-1.5 sm:p-3 pb-20 sm:pb-24"
       >
         {orders.length === 0 ? (
           <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center text-slate-400 font-medium text-fluid-xs gap-2 px-4">

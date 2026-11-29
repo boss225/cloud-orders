@@ -38,11 +38,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     <AuthProvider>
       <OrderProvider>
         <div className={`flex flex-col bg-slate-50 selection:bg-orange-500 selection:text-white ${
-          isHome ? 'h-screen h-[100dvh] overflow-hidden' : 'min-h-screen'
+          isHome ? 'app-shell-locked' : 'min-h-dvh'
         }`}>
           <Navbar />
 
-          <main className={`flex-1 flex flex-col min-h-0 ${isHome ? 'overflow-hidden pb-2.5' : 'pb-16'}`}>
+          <main className={`flex-1 flex flex-col min-h-0 ${isHome ? 'overflow-hidden pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]' : 'pb-16'}`}>
             <AuthGate>{children}</AuthGate>
           </main>
 

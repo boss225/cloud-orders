@@ -15,11 +15,34 @@
 }
 
 @layer base {
+  html {
+    min-block-size: 100%;
+  }
+
   body {
-    @apply bg-[#f8fafc] text-slate-900 min-h-screen font-sans antialiased;
+    @apply bg-[#f8fafc] text-slate-900 font-sans antialiased;
+    min-block-size: 100vh;
+    min-block-size: 100dvh;
     line-height: 1.5;
     -webkit-tap-highlight-color: transparent;
   }
+
+  /* Khóa chiều cao viewport ở màn hình chính để trình duyệt mobile không scroll body */
+  html:has(.app-shell-locked),
+  body:has(.app-shell-locked) {
+    block-size: 100%;
+    block-size: 100dvh;
+    min-block-size: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+}
+
+.app-shell-locked {
+  block-size: 100vh;
+  block-size: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 @keyframes fadeIn {

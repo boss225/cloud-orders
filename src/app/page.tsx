@@ -46,7 +46,7 @@ export default function HomePage() {
   const isMorning = selectedSession === 'morning';
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-1.5 sm:px-4 h-full flex flex-col min-h-0 pt-1.5 sm:pt-2">
+    <div className="w-full max-w-7xl mx-auto px-1.5 sm:px-4 flex-1 flex flex-col min-h-0 pt-1.5 sm:pt-2">
       {/* Main Order Sheet Table */}
       <OrderSheetTable
         onEditRow={handleEditRow}
