@@ -570,7 +570,7 @@ export default function OrderSheetTable({
           tabIndex={0}
           role="region"
           aria-label="Bảng đơn hàng trong ngày"
-          className="relative flex-1 min-h-0 mb-[20px] overflow-auto overscroll-contain rounded-xl sm:rounded-2xl border border-slate-300 bg-white shadow-sm"
+          className="relative flex-1 min-h-0 mb-[10px] overflow-auto overscroll-contain rounded-xl sm:rounded-2xl border border-slate-300 bg-white shadow-sm"
         >
           <table className="w-full text-left border-separate border-spacing-0 select-none text-fluid-xs">
             {/* Sticky Header: Cố định head khi cuộn */}
@@ -634,7 +634,7 @@ export default function OrderSheetTable({
             <tbody>
               {filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={activeDishes.length + 5} style={{height: 'calc(100dvh - 300px)'}} className="py-10 sm:py-12 text-center text-slate-400 font-medium text-fluid-xs">
+                  <td colSpan={activeDishes.length + 5} style={{height: 'calc(100dvh - 290px)'}} className="py-10 sm:py-12 text-center text-slate-400 font-medium text-fluid-xs">
                     <div className="flex flex-col items-center justify-center gap-1.5 sm:gap-2">
                       <span className="text-xl sm:text-2xl" aria-hidden="true">
                         {hasActiveFilters ? '🔎' : isMorning ? '☀️' : '🌙'}
