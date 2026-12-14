@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import html2canvas from "html2canvas";
+import { domToBlob } from "modern-screenshot";
 import {
   Check,
   CheckCircle2,
@@ -179,39 +179,30 @@ export default function PaymentBillModal({
         }),
       );
 
-      const canvas = await html2canvas(billRef.current, {
-        backgroundColor: "#ffffff",
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        windowWidth: 1024,
-        onclone: (clonedDoc, clonedEl) => {
-          // Tailwind Preflight sets `img { display: block }`, which breaks html2canvas
-          // FontMetrics baseline measurement and shifts all text downward onto borders.
-          const fixStyle = clonedDoc.createElement("style");
-          fixStyle.textContent = `
-            img { display: inline-block !important; }
-            [data-bill-root] img { display: block !important; }
-          `;
-          clonedDoc.head.appendChild(fixStyle);
+      const host = document.createElement("div");
+      host.style.cssText =
+        "position:fixed;left:-10000px;top:0;width:430px;pointer-events:none;z-index:-1;";
+      const clone = billRef.current.cloneNode(true) as HTMLDivElement;
+      clone.style.width = "430px";
+      clone.style.maxWidth = "430px";
+      clone.style.margin = "0";
+      clone.style.boxShadow = "none";
+      host.appendChild(clone);
+      document.body.appendChild(host);
 
-          let ancestor = clonedEl.parentElement;
-          while (ancestor && ancestor !== clonedDoc.body) {
-            ancestor.style.overflow = "visible";
-            ancestor.style.maxHeight = "none";
-            ancestor.style.height = "auto";
-            ancestor = ancestor.parentElement;
-          }
-
-          clonedEl.style.width = "430px";
-          clonedEl.style.maxWidth = "430px";
-          clonedEl.style.padding = "16px";
-          clonedEl.style.boxSizing = "border-box";
-        },
-      });
-      return await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/png"),
-      );
+      try {
+        await new Promise<void>((resolve) =>
+          window.requestAnimationFrame(() => resolve()),
+        );
+        return await domToBlob(clone, {
+          scale: 2,
+          type: "image/png",
+          backgroundColor: "#ffffff",
+          timeout: 10000,
+        });
+      } finally {
+        host.remove();
+      }
     } finally {
       setIsExporting(false);
     }
@@ -299,119 +290,148 @@ export default function PaymentBillModal({
           <div
             ref={billRef}
             data-bill-root=""
-            className="mx-auto w-full max-w-[430px] bg-white p-4 text-slate-950"
+            className="mx-auto w-full max-w-[430px] overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-sm"
           >
-            <div className="mb-3 flex items-center justify-between gap-4 border-b-2 border-slate-200 pb-2.5 pl-1">
-              <img
-                src="/nha-may-invoice-logo.png"
-                alt="Nhà Mây Handmade"
-                className="h-16 w-16 shrink-0"
-              />
-              <p className="text-right text-xs leading-5 text-slate-700">
-                <span className="font-bold text-slate-950">Số:</span> {invoiceNo}
-                <br />
-                <span className="font-bold text-slate-950">Ngày:</span> {issueDate}
-              </p>
-            </div>
-            <div className="mb-4 flex items-baseline justify-between gap-4 text-sm">
-              <span className="shrink-0 font-bold">Nơi nhận:</span>
-              <span className="text-right font-bold">
-                {order.roomOrAddress || "—"}
-                {order.customerName ? ` · ${order.customerName}` : ""}
-              </span>
-            </div>
-            <table className="w-full border-separate border-spacing-0 text-sm">
-              <thead>
-                <tr>
-                  <th className="border-b border-slate-200 bg-slate-50 p-2 text-left font-bold">
-                    Món
-                  </th>
-                  <th className="border-b border-slate-200 bg-slate-50 p-2 text-left font-bold">
-                    SL x Giá
-                  </th>
-                  <th className="border-b border-slate-200 bg-slate-50 p-2 text-right font-bold">
-                    Tổng
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {lines.map((line) => (
-                  <tr key={line.dishId}>
-                    <td className="border-b border-slate-200 p-2 font-medium">
-                      {line.name}
-                    </td>
-                    <td className="border-b border-slate-200 p-2 text-left whitespace-nowrap">
-                      {formatQuantity(line.qty)} x {plainVnd(line.price)}
-                    </td>
-                    <td className="border-b border-slate-200 p-2 text-right font-medium whitespace-nowrap">
-                      {plainVnd(line.qty * line.price)}
-                    </td>
+            <div className="h-1.5 w-full bg-orange-500" />
+            <div className="p-3 pt-1">
+              <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200">
+                <img
+                  src="/nha-may-invoice-logo.png"
+                  alt="Nhà Mây Handmade"
+                  className="h-16 w-19 shrink-0"
+                />
+                <div className="text-right">
+                  <p className="mt-1.5 text-xs leading-5 text-slate-500">
+                    <span className="font-semibold text-slate-600">Số:</span>{" "}
+                    <span className="font-mono font-bold text-slate-900">
+                      {invoiceNo}
+                    </span>
+                    <br />
+                    <span className="font-semibold text-slate-700">Ngày:</span>{" "}
+                    <span className="tabular-nums text-slate-700">
+                      {issueDate}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-orange-100 bg-orange-50 px-3.5 py-2.5 text-xs">
+                <span className="shrink-0 font-bold uppercase tracking-wide text-orange-700">
+                  Nơi nhận
+                </span>
+                <span className="text-right font-bold text-slate-900">
+                  {order.roomOrAddress || "—"}
+                  {order.customerName ? ` · ${order.customerName}` : ""}
+                </span>
+              </div>
+
+              <table className="mt-4 w-full border-separate border-spacing-0 text-sm">
+                <thead>
+                  <tr>
+                    <th className="rounded-tl-lg border-b border-slate-200 bg-slate-50 px-2.5 py-2 text-left text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Món
+                    </th>
+                    <th className="border-b border-slate-200 bg-slate-50 px-2.5 py-2 text-left text-xs font-bold uppercase tracking-wider text-slate-500">
+                      SL × Giá
+                    </th>
+                    <th className="rounded-tr-lg border-b border-slate-200 bg-slate-50 px-2.5 py-2 text-right text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Tổng
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <div
-              className={`mt-5 ${order.isPaid ? "" : "flex items-center gap-4"}`}
-            >
-              {!order.isPaid && (
-                <div className="flex h-20 w-20 shrink-0 items-center justify-center">
-                  {qrLoadError ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setQrLoadError(false);
-                        setQrRetryKey((prev) => prev + 1);
-                      }}
-                      className="flex h-20 w-20 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 p-1 text-center text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
-                    >
-                      <span>Không tải được QR</span>
-                      <span className="mt-1 text-orange-600 underline">
-                        Thử lại
-                      </span>
-                    </button>
-                  ) : qrPngUrl ? (
-                    <img
-                      src={qrPngUrl}
-                      alt={`thanh toán ${plainVnd(qrPayable)} đồng`}
-                      className={`h-20 w-20 bg-white transition-opacity ${
-                        discount !== debouncedDiscount
-                          ? "opacity-55"
-                          : "opacity-100"
-                      }`}
-                    />
-                  ) : (
-                    <div
-                      aria-label="Đang tạo mã QR"
-                      className="h-20 w-20 animate-pulse rounded bg-slate-100"
-                    />
-                  )}
-                </div>
-              )}
-              <div className="min-w-0 flex-1 text-sm">
-                <div className="flex justify-between gap-2">
-                  <span>Tổng tiền:</span>
-                  <span className="whitespace-nowrap">{plainVnd(subtotal)} ₫</span>
-                </div>
-                {discount > 0 && (
-                  <div className="mt-2 flex justify-between gap-2">
-                    <span>Giảm giá:</span>
-                    <span className="whitespace-nowrap">{plainVnd(discount)} ₫</span>
+                </thead>
+                <tbody>
+                  {lines.map((line) => (
+                    <tr key={line.dishId}>
+                      <td className="border-b border-slate-100 px-2.5 py-2.5 font-semibold text-slate-900">
+                        {line.name}
+                      </td>
+                      <td className="border-b border-slate-100 px-2.5 py-2.5 text-left tabular-nums text-slate-600 whitespace-nowrap">
+                        {formatQuantity(line.qty)} × {plainVnd(line.price)}
+                      </td>
+                      <td className="border-b border-slate-100 px-2.5 py-2.5 text-right font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                        {plainVnd(line.qty * line.price)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div
+                className={`mt-4 ${order.isPaid ? "" : "flex items-center gap-4"}`}
+              >
+                {!order.isPaid && (
+                  <div className="shrink-0 text-center">
+                    <div className="flex h-[88px] w-[88px] items-center justify-center rounded-xl border border-slate-200 bg-white p-1">
+                      {qrLoadError ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQrLoadError(false);
+                            setQrRetryKey((prev) => prev + 1);
+                          }}
+                          className="flex h-20 w-20 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 p-1 text-center text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                        >
+                          <span>Không tải được QR</span>
+                          <span className="mt-1 text-orange-600 underline">
+                            Thử lại
+                          </span>
+                        </button>
+                      ) : qrPngUrl ? (
+                        <img
+                          src={qrPngUrl}
+                          alt={`thanh toán ${plainVnd(qrPayable)} đồng`}
+                          className={`h-20 w-20 bg-white transition-opacity ${
+                            discount !== debouncedDiscount
+                              ? "opacity-55"
+                              : "opacity-100"
+                          }`}
+                        />
+                      ) : (
+                        <div
+                          aria-label="Đang tạo mã QR"
+                          className="h-20 w-20 animate-pulse rounded bg-slate-100"
+                        />
+                      )}
+                    </div>
                   </div>
                 )}
-                <div className="mt-3 flex justify-between gap-2 border-t-2 border-slate-200 pt-3 text-[15px]">
-                  <span className="font-bold">Tổng thanh toán:</span>
-                  <span className="whitespace-nowrap font-bold">
-                    {plainVnd(payable)} ₫
-                  </span>
+
+                <div className="min-w-0 flex-1 text-sm">
+                  <div className="flex justify-between gap-2 text-slate-600">
+                    <span>Tổng tiền:</span>
+                    <span className="tabular-nums whitespace-nowrap">
+                      {plainVnd(subtotal)} ₫
+                    </span>
+                  </div>
+                  {discount > 0 && (
+                    <div className="mt-1.5 flex justify-between gap-2 text-emerald-700">
+                      <span>Giảm giá:</span>
+                      <span className="tabular-nums whitespace-nowrap">
+                        −{plainVnd(discount)} ₫
+                      </span>
+                    </div>
+                  )}
+                  <div className="mt-2.5 flex items-baseline justify-between gap-2 border-t border-dashed border-slate-300 pt-2.5">
+                    <span className="text-sm font-bold text-slate-900">
+                      Tổng thanh toán:
+                    </span>
+                    <span className="text-base font-extrabold tabular-nums text-orange-600 whitespace-nowrap">
+                      {plainVnd(payable)} ₫
+                    </span>
+                  </div>
                 </div>
               </div>
+
+              {order.isPaid && (
+                <div className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-bold text-emerald-800">
+                  <CheckCircle2 className="h-5 w-5" />
+                  Đã nhận {paymentLabel}
+                </div>
+              )}
             </div>
-            {order.isPaid && (
-              <div className="mt-5 flex items-center justify-center gap-2 border border-emerald-500 bg-emerald-50 p-3 text-sm font-black text-emerald-800">
-                <CheckCircle2 className="h-5 w-5" />
-                Đã nhận {paymentLabel}
-              </div>
-            )}
+            <div className="border-t border-slate-100 bg-slate-50 px-5 py-2.5 text-center text-[11px] font-medium text-slate-500">
+              Cảm ơn quý khách đã ủng hộ Nhà Mây !
+            </div>
           </div>
           {!order.isPaid && (
             <div className="mx-auto mt-3 flex max-w-[430px] items-center gap-2 rounded-xl bg-white p-3 text-sm shadow-sm">
