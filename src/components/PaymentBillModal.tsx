@@ -484,10 +484,10 @@ export default function PaymentBillModal({
           </div>
           {!order.isPaid && (
             <div className="mx-auto mt-3 flex max-w-[430px] items-center gap-2 rounded-xl bg-white p-3 text-sm shadow-sm">
-              <div className="relative">
+              <div className="relative flex-1 min-w-0">
                 <label
                   htmlFor="discount"
-                  className="shrink-0 text-xs absolute top-[-0.5rem] left-[0.5rem] bg-white px-0.5"
+                  className="shrink-0 text-xs absolute top-[-0.5rem] left-[0.5rem] bg-white px-0.5 z-10"
                 >
                   Giảm giá
                 </label>
@@ -503,13 +503,13 @@ export default function PaymentBillModal({
                   onKeyDown={(event) => {
                     if (event.key === "Enter") event.currentTarget.blur();
                   }}
-                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-right font-bold outline-none focus:border-orange-500 disabled:bg-slate-100"
+                  className="min-w-0 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-right font-bold outline-none focus:border-orange-500 disabled:bg-slate-100"
                 />
               </div>
-              <div className="relative">
+              <div className="relative flex-1 min-w-0">
                 <label
                   htmlFor="shipping"
-                  className="shrink-0 text-xs absolute top-[-0.5rem] left-[0.5rem] bg-white px-0.5"
+                  className="shrink-0 text-xs absolute top-[-0.5rem] left-[0.5rem] bg-white px-0.5 z-10"
                 >
                   Phí Ship
                 </label>
@@ -525,7 +525,7 @@ export default function PaymentBillModal({
                   onKeyDown={(event) => {
                     if (event.key === "Enter") event.currentTarget.blur();
                   }}
-                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-right font-bold outline-none focus:border-orange-500 disabled:bg-slate-100"
+                  className="min-w-0 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-right font-bold outline-none focus:border-orange-500 disabled:bg-slate-100"
                 />
               </div>
             </div>
