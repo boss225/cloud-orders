@@ -13,7 +13,7 @@ import {
   QueryConstraint,
 } from 'firebase/firestore';
 import { getFirebaseInstance } from './firebase';
-import { DailySheet, Dish, OrderRow } from '@/types';
+import { DailySheet, Dish, OrderRow, StoredPushSubscription } from '@/types';
 import { getOrderPaymentCode } from '@/lib/payment';
 import { BankEvent } from './bankNotification';
 
@@ -28,6 +28,7 @@ export const BANK_EVENTS_FILTER_LIMITS: Record<BankEventsRangeFilter, number> = 
 const MAX_ACTIVE_SALES_DAYS = 10;
 const CLEANED_SALES_DATES_STORAGE_KEY = 'cloud_order_cleaned_sales_dates';
 const BANK_EVENTS_COLLECTION = 'bank_events';
+const PUSH_SUBSCRIPTIONS_COLLECTION = 'push_subscriptions';
 export const MAX_BANK_EVENTS = 500;
 const BATCH_LIMIT = 450;
 
@@ -330,12 +331,24 @@ export async function clearBankEventsInFirestore(): Promise<void> {
   }
 }
 
+export interface SettleOrderResult {
+  settled: boolean;
+  reason?: string;
+  order?: {
+    id: string;
+    customerName: string;
+    roomOrAddress: string;
+    expectedAmount: number;
+    date: string;
+  };
+}
+
 /** Đánh dấu chuyển khoản chỉ khi mã nội dung và số tiền của đơn khớp chính xác. */
 export async function settleOrderFromBankEvent(
   paymentCode: string,
   amount: number,
   eventId: string
-): Promise<{ settled: boolean; reason?: string }> {
+): Promise<SettleOrderResult> {
   const { db } = getFirebaseInstance();
   if (!db) throw new Error('Firebase chưa được cấu hình');
 
@@ -352,15 +365,23 @@ export async function settleOrderFromBankEvent(
     const sheet = normalizeSheet(sheetDoc.data(), sheetDoc.id);
     const order = sheet.orders.find((candidate) => getOrderPaymentCode(candidate.id) === paymentCode);
     if (!order) continue;
-    if (order.isPaid) return { settled: false, reason: 'already_paid' };
     const subtotal = Math.round(
       Object.entries(order.items || {}).reduce(
         (sum, [dishId, qty]) => sum + (Number(qty) || 0) * (dishPrices.get(dishId) || 0),
         0
       )
     );
-    const expectedAmount = Math.max(0, subtotal - Math.max(0, Math.round(order.discountAmount || 0)));
-    if (expectedAmount !== amount) return { settled: false, reason: 'amount_mismatch' };
+    const expectedAmount = Math.max(0, subtotal - Math.max(0, Math.round(order.discountAmount || 0)) + Math.max(0, Math.round(order.shippingAmount || 0)));
+    const orderMeta = {
+      id: order.id,
+      customerName: order.customerName || '',
+      roomOrAddress: order.roomOrAddress || '',
+      expectedAmount,
+      date: sheet.date,
+    };
+
+    if (order.isPaid) return { settled: false, reason: 'already_paid', order: orderMeta };
+    if (expectedAmount !== amount) return { settled: false, reason: 'amount_mismatch', order: orderMeta };
 
     const now = new Date().toISOString();
     const orders = sheet.orders.map((candidate: OrderRow) =>
@@ -377,7 +398,54 @@ export async function settleOrderFromBankEvent(
         : candidate
     );
     await setDoc(sheetDoc.ref, clean({ ...sheet, orders, updatedAt: now }));
-    return { settled: true };
+    return { settled: true, order: orderMeta };
   }
   return { settled: false, reason: 'order_not_found' };
+}
+
+// ===== Đăng ký Web Push Notifications =====
+export async function savePushSubscriptionToFirestore(sub: StoredPushSubscription): Promise<void> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+  await setDoc(doc(db, PUSH_SUBSCRIPTIONS_COLLECTION, sub.id), clean(sub));
+}
+
+export async function deletePushSubscriptionFromFirestore(id: string): Promise<void> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+  await deleteDoc(doc(db, PUSH_SUBSCRIPTIONS_COLLECTION, id));
+}
+
+export async function fetchPushSubscriptionsFromFirestore(): Promise<StoredPushSubscription[]> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+  const snap = await getDocs(collection(db, PUSH_SUBSCRIPTIONS_COLLECTION));
+  return snap.docs.map((d) => ({ ...(d.data() as StoredPushSubscription), id: d.id }));
+}
+
+export function subscribeNewBankEvents(
+  sinceIso: string,
+  onNewEvent: (event: BankEvent) => void
+): () => void {
+  const { db } = getFirebaseInstance();
+  if (!db) return () => {};
+  const seenIds = new Set<string>();
+  const q = query(
+    collection(db, BANK_EVENTS_COLLECTION),
+    where('receivedAt', '>', sinceIso),
+    orderBy('receivedAt', 'desc'),
+    limit(20)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      for (const change of snap.docChanges()) {
+        if (change.type !== 'added') continue;
+        if (seenIds.has(change.doc.id)) continue;
+        seenIds.add(change.doc.id);
+        onNewEvent({ ...(change.doc.data() as BankEvent), id: change.doc.id });
+      }
+    },
+    (err) => console.warn('[Firebase] Lỗi lắng nghe biến động mới:', err)
+  );
 }

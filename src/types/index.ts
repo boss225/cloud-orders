@@ -38,6 +38,7 @@ export interface OrderRow {
   paidAt?: string;
   paymentEventId?: string;
   discountAmount?: number;
+  shippingAmount?: number;
   isDelivered?: boolean;
   hasCheckmark?: boolean;
   totalPrice?: number;
@@ -53,4 +54,30 @@ export interface DailySheet {
   orders: OrderRow[];
   notes?: string;
   updatedAt: string;
+}
+
+export interface StoredPushSubscription {
+  id: string;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  expirationTime?: number | null;
+  userPhone?: string;
+  userAgent?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PushNotificationPayload {
+  title: string;
+  body: string;
+  url?: string;
+  tag?: string;
+  eventId?: string | null;
+  amount?: number | null;
+  orderCode?: string | null;
+  bank?: string | null;
+  customerLabel?: string | null;
 }

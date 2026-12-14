@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useOrder } from "@/context/OrderContext";
 import { getTodayString, formatDateVN } from "@/lib/utils";
+import PushNotificationButton from "@/components/PushNotificationButton";
 import {
   Database,
   LogIn,
@@ -15,7 +16,7 @@ import {
   ChevronDown,
   History,
   Trash2,
-  Download
+  Download,
 } from "lucide-react";
 
 export default function Navbar() {
@@ -98,7 +99,8 @@ export default function Navbar() {
         date: selectedDate,
         dishes,
         morningDishIds: dailySheet?.morningDishIds ?? dailySheet?.dishIds ?? [],
-        afternoonDishIds: dailySheet?.afternoonDishIds ?? dailySheet?.dishIds ?? [],
+        afternoonDishIds:
+          dailySheet?.afternoonDishIds ?? dailySheet?.dishIds ?? [],
       },
       `menu-${selectedDate}.json`,
     );
@@ -199,6 +201,7 @@ export default function Navbar() {
 
           {/* Right Tools */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PushNotificationButton variant="navbar" />
             {/* Firebase 10-Days Retention Badge & Quick Date Jumper */}
             <div>
               <button
@@ -317,7 +320,7 @@ export default function Navbar() {
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-fluid-2xs font-bold">
-                          {item.orderCount} đơn
+                          {item.orderCount}
                           {(item.morningOrderCount !== undefined ||
                             item.afternoonOrderCount !== undefined) && (
                             <span className="text-slate-400 font-normal ml-1">

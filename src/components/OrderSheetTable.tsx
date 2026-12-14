@@ -633,10 +633,10 @@ export default function OrderSheetTable({
                 {/* Address First, Customer Name Below */}
                 <th className="sticky left-7 sm:left-10 z-40 py-1.5 sm:py-2.5 px-1 sm:px-2.5 min-w-[82px] sm:min-w-[160px] border-b-2 border-r border-slate-300 bg-slate-100 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)]">
                   <span className="block text-fluid-note font-black uppercase tracking-wider text-slate-800 leading-tight">
-                    ĐỊA CHỈ
+                    NƠI NHẬN
                   </span>
                   <span className="text-fluid-2xs text-slate-500 font-normal">
-                    Tên khách hàng
+                    Thông tin thêm
                   </span>
                 </th>
 
@@ -1024,6 +1024,9 @@ export default function OrderSheetTable({
         onConfirmCash={confirmCashPayment}
         onUpdateDiscount={(orderId, discountAmount) =>
           updateOrderRow(orderId, { discountAmount })
+        }
+        onUpdateShipping={(orderId, shippingAmount) =>
+          updateOrderRow(orderId, { shippingAmount })
         }
       />
     </div>

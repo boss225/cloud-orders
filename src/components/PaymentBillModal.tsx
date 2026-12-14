@@ -22,6 +22,7 @@ interface Props {
   onClose: () => void;
   onConfirmCash: (orderId: string) => void;
   onUpdateDiscount: (orderId: string, discountAmount: number) => void;
+  onUpdateShipping: (orderId: string, shippingAmount: number) => void;
 }
 
 const plainVnd = (amount: number) => Math.round(amount).toLocaleString("vi-VN");
@@ -33,11 +34,14 @@ export default function PaymentBillModal({
   onClose,
   onConfirmCash,
   onUpdateDiscount,
+  onUpdateShipping,
 }: Props) {
   const billRef = useRef<HTMLDivElement>(null);
   const qrPromiseRef = useRef<Promise<string> | null>(null);
   const [discountDraft, setDiscountDraft] = useState("");
   const [debouncedDiscount, setDebouncedDiscount] = useState(0);
+  const [shippingDraft, setShippingDraft] = useState("");
+  const [debouncedShipping, setDebouncedShipping] = useState(0);
   const [qrPngUrl, setQrPngUrl] = useState("");
   const [qrLoadError, setQrLoadError] = useState(false);
   const [qrRetryKey, setQrRetryKey] = useState(0);
@@ -72,12 +76,22 @@ export default function PaymentBillModal({
     subtotal,
     Math.max(0, Math.round(order?.discountAmount || 0)),
   );
+  const shipping = Math.min(
+    subtotal,
+    Math.max(0, Math.round(Number(shippingDraft.replace(/[^0-9]/g, "")) || 0)),
+  );
+  const initialShipping = Math.min(
+    subtotal,
+    Math.max(0, Math.round(order?.shippingAmount || 0)),
+  );
 
   useEffect(() => {
     setDiscountDraft(String(initialDiscount));
     setDebouncedDiscount(initialDiscount);
+    setShippingDraft(String(initialShipping));
+    setDebouncedShipping(initialShipping);
     setQrLoadError(false);
-  }, [order?.id, initialDiscount]);
+  }, [order?.id, initialDiscount, initialShipping]);
 
   useEffect(() => {
     if (!order) return;
@@ -85,11 +99,19 @@ export default function PaymentBillModal({
     const timer = window.setTimeout(() => {
       setDebouncedDiscount(discount);
     }, 450);
-    return () => window.clearTimeout(timer);
-  }, [order, discount, debouncedDiscount]);
+    if (shipping === debouncedShipping) return;
+    const timer2 = window.setTimeout(() => {
+      setDebouncedShipping(shipping);
+    }, 450);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(timer2);
+    };
+  }, [order, discount, debouncedDiscount, shipping, debouncedShipping]);
 
   const qrDiscount = Math.min(subtotal, debouncedDiscount);
-  const qrPayable = subtotal - qrDiscount;
+  const qrShipping = Math.min(subtotal, debouncedShipping);
+  const qrPayable = subtotal - qrDiscount + qrShipping;
   const qrUrl = order
     ? `${getVietQrUrl(qrPayable, order.id)}${qrRetryKey > 0 ? `&r=${qrRetryKey}` : ""}`
     : "";
@@ -112,7 +134,10 @@ export default function PaymentBillModal({
         return dataUrl;
       })
       .catch((err) => {
-        if (!controller.signal.aborted && (err as Error)?.name !== "AbortError") {
+        if (
+          !controller.signal.aborted &&
+          (err as Error)?.name !== "AbortError"
+        ) {
           setQrPngUrl("");
           setQrLoadError(true);
         }
@@ -127,7 +152,7 @@ export default function PaymentBillModal({
 
   if (!order) return null;
 
-  const payable = subtotal - discount;
+  const payable = subtotal - discount + shipping;
   const invoiceNo = order.id
     .replace(/^row-/i, "")
     .replace(/[^a-z0-9]/gi, "")
@@ -152,6 +177,20 @@ export default function PaymentBillModal({
     setDebouncedDiscount(normalized);
     if (normalized !== (order.discountAmount || 0))
       onUpdateDiscount(order.id, normalized);
+  };
+  const commitShipping = () => {
+    if (!isAdmin) return;
+    const normalized = Math.min(
+      subtotal,
+      Math.max(
+        0,
+        Math.round(Number(shippingDraft.replace(/[^0-9]/g, "")) || 0),
+      ),
+    );
+    setShippingDraft(String(normalized));
+    setDebouncedShipping(normalized);
+    if (normalized !== (order.shippingAmount || 0))
+      onUpdateShipping(order.id, normalized);
   };
   const createBillBlob = async (): Promise<Blob | null> => {
     if (!billRef.current) return null;
@@ -307,7 +346,9 @@ export default function PaymentBillModal({
                       {invoiceNo}
                     </span>
                     <br />
-                    <span className="font-semibold text-slate-700">Ngày:</span>{" "}
+                    <span className="font-semibold text-slate-700">
+                      Ngày:
+                    </span>{" "}
                     <span className="tabular-nums text-slate-700">
                       {issueDate}
                     </span>
@@ -381,7 +422,7 @@ export default function PaymentBillModal({
                           src={qrPngUrl}
                           alt={`thanh toán ${plainVnd(qrPayable)} đồng`}
                           className={`h-20 w-20 bg-white transition-opacity ${
-                            discount !== debouncedDiscount
+                            discount !== debouncedDiscount || shipping !== debouncedShipping
                               ? "opacity-55"
                               : "opacity-100"
                           }`}
@@ -411,6 +452,14 @@ export default function PaymentBillModal({
                       </span>
                     </div>
                   )}
+                  {shipping > 0 && (
+                    <div className="mt-1.5 flex justify-between gap-2 text-emerald-700">
+                      <span>Phí Ship:</span>
+                      <span className="tabular-nums whitespace-nowrap">
+                        {plainVnd(shipping)} ₫
+                      </span>
+                    </div>
+                  )}
                   <div className="mt-2.5 flex items-baseline justify-between gap-2 border-t border-dashed border-slate-300 pt-2.5">
                     <span className="text-sm font-bold text-slate-900">
                       Tổng thanh toán:
@@ -435,27 +484,50 @@ export default function PaymentBillModal({
           </div>
           {!order.isPaid && (
             <div className="mx-auto mt-3 flex max-w-[430px] items-center gap-2 rounded-xl bg-white p-3 text-sm shadow-sm">
-              <label
-                htmlFor="discount"
-                className="shrink-0 font-bold text-slate-700"
-              >
-                Giảm giá
-              </label>
-              <input
-                id="discount"
-                inputMode="numeric"
-                disabled={!isAdmin}
-                value={discountDraft}
-                onChange={(event) =>
-                  setDiscountDraft(event.target.value.replace(/[^0-9]/g, ""))
-                }
-                onBlur={commitDiscount}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") event.currentTarget.blur();
-                }}
-                className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-right font-bold outline-none focus:border-orange-500 disabled:bg-slate-100"
-              />
-              <span className="text-slate-500">₫</span>
+              <div className="relative">
+                <label
+                  htmlFor="discount"
+                  className="shrink-0 text-xs absolute top-[-0.5rem] left-[0.5rem] bg-white px-0.5"
+                >
+                  Giảm giá
+                </label>
+                <input
+                  id="discount"
+                  inputMode="numeric"
+                  disabled={!isAdmin}
+                  value={discountDraft}
+                  onChange={(event) =>
+                    setDiscountDraft(event.target.value.replace(/[^0-9]/g, ""))
+                  }
+                  onBlur={commitDiscount}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
+                  }}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-right font-bold outline-none focus:border-orange-500 disabled:bg-slate-100"
+                />
+              </div>
+              <div className="relative">
+                <label
+                  htmlFor="shipping"
+                  className="shrink-0 text-xs absolute top-[-0.5rem] left-[0.5rem] bg-white px-0.5"
+                >
+                  Phí Ship
+                </label>
+                <input
+                  id="shipping"
+                  inputMode="numeric"
+                  disabled={!isAdmin}
+                  value={shippingDraft}
+                  onChange={(event) =>
+                    setShippingDraft(event.target.value.replace(/[^0-9]/g, ""))
+                  }
+                  onBlur={commitShipping}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur();
+                  }}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-2 py-1.5 text-right font-bold outline-none focus:border-orange-500 disabled:bg-slate-100"
+                />
+              </div>
             </div>
           )}
         </div>

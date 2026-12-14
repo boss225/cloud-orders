@@ -6,9 +6,11 @@ import {
   hasRecentBankEventHash,
   fetchBankEventsFromFirestore,
   settleOrderFromBankEvent,
+  SettleOrderResult,
   BANK_EVENTS_FILTER_LIMITS,
   MAX_BANK_EVENTS,
 } from '@/lib/firestoreSync';
+import { buildBankTransferPushPayload, sendPushNotificationToAll } from '@/lib/webPush';
 
 /**
  * Webhook nhận thông báo biến động số dư từ iOS Shortcuts (mọi ngân hàng).
@@ -88,9 +90,25 @@ async function readIncoming(req: NextRequest): Promise<Incoming> {
 
 async function handleTransaction(evt: BankEvent) {
   if (evt.duplicate || evt.direction !== 'in' || !evt.amount) return;
+
+  let settleResult: SettleOrderResult | null = null;
   if (evt.orderCode) {
-    const result = await settleOrderFromBankEvent(evt.orderCode, evt.amount, evt.id);
-    console.log(`[bank-webhook] ${evt.orderCode}: ${result.settled ? 'đã xác nhận' : result.reason || 'không xác nhận'}`);
+    settleResult = await settleOrderFromBankEvent(evt.orderCode, evt.amount, evt.id);
+    console.log(
+      `[bank-webhook] ${evt.orderCode}: ${settleResult.settled ? 'đã xác nhận' : settleResult.reason || 'không xác nhận'}`
+    );
+  }
+
+  try {
+    const payload = buildBankTransferPushPayload(evt, settleResult);
+    const pushResult = await sendPushNotificationToAll(payload);
+    if (pushResult.sent > 0 || pushResult.failed > 0) {
+      console.log(
+        `[bank-webhook] Push: sent=${pushResult.sent}, failed=${pushResult.failed}, removed=${pushResult.removed}`
+      );
+    }
+  } catch (err) {
+    console.warn('[bank-webhook] Gửi push notification thất bại:', (err as Error).message);
   }
 }
 

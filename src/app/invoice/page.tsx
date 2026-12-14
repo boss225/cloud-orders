@@ -23,6 +23,7 @@ import {
   clearBankEventsInFirestore,
 } from '@/lib/firestoreSync';
 import { useAuth } from '@/context/AuthContext';
+import PushNotificationButton from '@/components/PushNotificationButton';
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 const DEFAULT_PAGE_SIZE = 20;
@@ -394,6 +395,8 @@ export default function InvoicePage() {
             {copiedApi ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copiedApi ? 'Đã copy!' : 'Copy API'}</span>
           </button>
+
+          <PushNotificationButton variant="invoice" />
         </div>
       </div>
 
