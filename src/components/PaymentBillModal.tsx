@@ -221,29 +221,27 @@ export default function PaymentBillModal({
             <table className="w-full border-collapse text-xs sm:text-sm">
               <thead>
                 <tr className="bg-slate-50">
-                  <th className="w-8 border border-slate-300 p-2">#</th>
-                  <th className="border border-slate-300 p-2 text-left">Tên</th>
-                  <th className="border border-slate-300 p-2">SL</th>
-                  <th className="border border-slate-300 p-2 text-right">ĐG</th>
-                  <th className="border border-slate-300 p-2 text-right">TT</th>
+                  <th className="border-b border-slate-200 p-2 text-left">
+                    Món
+                  </th>
+                  <th className="border-b border-slate-200 p-2 text-left">
+                    SL x Giá
+                  </th>
+                  <th className="border-b border-slate-200 p-2 text-right">
+                    Tổng
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {lines.map((line, index) => (
                   <tr key={line.dishId}>
-                    <td className="border border-slate-300 p-2 text-center">
-                      {index + 1}
-                    </td>
-                    <td className="border border-slate-300 p-2 font-medium">
+                    <td className="border-b border-slate-200 p-2 font-medium">
                       {line.name}
                     </td>
-                    <td className="border border-slate-300 p-2 text-center">
-                      {formatQuantity(line.qty)}
+                    <td className="border-b border-slate-200 p-2  text-left whitespace-nowrap">
+                      {formatQuantity(line.qty)} x {plainVnd(line.price)}
                     </td>
-                    <td className="border border-slate-300 p-2 text-right whitespace-nowrap">
-                      {plainVnd(line.price)}
-                    </td>
-                    <td className="border border-slate-300 p-2 text-right font-medium whitespace-nowrap">
+                    <td className="border-b border-slate-200 p-2 text-right font-medium whitespace-nowrap">
                       {plainVnd(line.qty * line.price)}
                     </td>
                   </tr>
