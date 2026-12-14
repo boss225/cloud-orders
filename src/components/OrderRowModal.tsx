@@ -285,7 +285,7 @@ export default function OrderRowModal({
                 <div>
                   <div className="flex items-center justify-between mb-1 sm:mb-1.5">
                     <label className="text-fluid-xs font-black text-slate-800 uppercase tracking-wider">
-                      Địa chỉ <span className="text-red-500">*</span>
+                      Ship đến <span className="text-red-500">*</span>
                     </label>
 
                     {/* Button nhỏ chọn nhanh căn hộ */}
@@ -307,7 +307,7 @@ export default function OrderRowModal({
                       type="text"
                       value={roomOrAddress}
                       onChange={(e) => setRoomOrAddress(e.target.value)}
-                      placeholder="Ví dụ: 9.10.15, 1.19.2, CTQ..."
+                      placeholder="vd: 9.10.15, 1.19.2, Oanh, chị Nga..."
                       required
                       className="w-full pl-9 sm:pl-10 pr-3 sm:pr-4 py-2 sm:py-3 rounded-xl sm:rounded-2xl border-2 border-orange-400/80 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 text-fluid-base font-bold outline-none bg-orange-50/20"
                     />
@@ -317,7 +317,7 @@ export default function OrderRowModal({
                 {/* Customer Name (OPTIONAL) */}
                 <div>
                   <label className="block text-fluid-xs font-bold text-slate-500 uppercase tracking-wider mb-1 sm:mb-1.5">
-                    Tên khách hàng
+                    Thông tin thêm
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3 sm:pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -327,7 +327,7 @@ export default function OrderRowModal({
                       type="text"
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="Ví dụ: Oanh, Hoài An, Cô Nhân..."
+                      placeholder="vd: số điện thoại, dchi cụ thể..."
                       className="w-full pl-9 sm:pl-10 pr-3 py-2 sm:py-3 rounded-xl sm:rounded-2xl border border-slate-300 focus:border-orange-500 focus:ring-2 focus:ring-orange-200 text-fluid-base font-medium outline-none"
                     />
                   </div>
@@ -342,9 +342,6 @@ export default function OrderRowModal({
                       CHỌN MÓN ĂN {isMorning ? "CA SÁNG" : "CA CHIỀU"}:
                     </span>
                   </label>
-                  <span className="text-fluid-2xs sm:text-[0.6875rem] text-orange-700 font-bold bg-orange-100/70 px-2 sm:px-2.5 py-0.5 rounded-lg border border-orange-300">
-                    Chạm thẻ +1 &bull; Nhập lẻ vd: 0.5
-                  </span>
                 </div>
 
                 {modalDishes.length === 0 ? (

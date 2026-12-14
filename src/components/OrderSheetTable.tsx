@@ -1,23 +1,30 @@
-'use client';
+"use client";
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import Link from 'next/link';
-import { useOrder } from '@/context/OrderContext';
-import { useAuth } from '@/context/AuthContext';
-import { Dish, OrderRow } from '@/types';
-import OrderGridView from '@/components/OrderGridView';
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useMemo,
+  useCallback,
+} from "react";
+import Link from "next/link";
+import { useOrder } from "@/context/OrderContext";
+import { useAuth } from "@/context/AuthContext";
+import { Dish, OrderRow } from "@/types";
+import OrderGridView from "@/components/OrderGridView";
+import PaymentBillModal from "@/components/PaymentBillModal";
 import {
   formatCurrency,
   roundQuantity,
   formatQuantity,
   isValidQuantityDraft,
   parseQuantityInput,
-} from '@/lib/utils';
-import { 
-  Check, 
-  Trash2, 
-  Edit, 
-  Search, 
+} from "@/lib/utils";
+import {
+  Check,
+  Trash2,
+  Edit,
+  Search,
   X,
   Lock,
   Sun,
@@ -27,12 +34,12 @@ import {
   Table2,
   RotateCcw,
   ChevronDown,
-} from 'lucide-react';
+} from "lucide-react";
 
-type ViewMode = 'table' | 'grid';
-type DeliveryFilter = 'all' | 'pending' | 'delivered';
+type ViewMode = "table" | "grid";
+type DeliveryFilter = "all" | "pending" | "delivered";
 
-const VIEW_MODE_STORAGE_KEY = 'cloud-order:viewMode';
+const VIEW_MODE_STORAGE_KEY = "cloud-order:viewMode";
 
 interface Props {
   onEditRow: (row: OrderRow) => void;
@@ -79,7 +86,9 @@ function EditableQuantityCell({
       {/* Trạng thái bình thường: hiển thị số to hoặc dấu chấm (chỉ ẩn khi hover/focus nếu đơn chưa giao) */}
       <div
         className={`relative py-0.5 sm:py-1 flex items-center justify-center min-h-[26px] sm:min-h-[34px] ${
-          isDelivered ? '' : 'group-hover/cell:hidden group-focus-within/cell:hidden'
+          isDelivered
+            ? ""
+            : "group-hover/cell:hidden group-focus-within/cell:hidden"
         }`}
       >
         {qty > 0 ? (
@@ -92,88 +101,97 @@ function EditableQuantityCell({
       </div>
 
       {/* Trạng thái khi Rê chuột / Focus: ẨN KHI ĐÃ GIAO, CHỈ KÍCH HOẠT KHI LÀ ADMIN */}
-      {!isDelivered && (isAdmin ? (
-        <div
-          className="absolute inset-0 bg-white rounded hidden group-hover/cell:flex group-focus-within/cell:flex flex-col items-center justify-center p-0.5 shadow-xs border border-orange-200 z-10 animate-fadeIn"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Ô nhập trực tiếp số lượng (hỗ trợ số thập phân như 0.5) */}
-          <input
-            type="text"
-            inputMode="decimal"
-            aria-label={`Số lượng ${dish.name}`}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            enterKeyHint="done"
-            value={draft !== null ? draft : displayQty}
-            onFocus={(e) => {
-              setDraft(qty > 0 ? displayQty : '');
-              e.target.select();
-            }}
-            onChange={(e) => {
-              if (!isValidQuantityDraft(e.target.value)) return;
-              setDraft(e.target.value);
-            }}
-            onBlur={(e) => commitDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === 'Enter') {
-                e.currentTarget.blur();
-              } else if (e.key === 'Escape') {
-                setDraft(null);
-                e.currentTarget.blur();
-              }
-            }}
-            className="w-10 sm:w-12 min-h-[1.25rem] sm:min-h-[1rem] text-center text-fluid-xs font-black text-red-700 leading-tight bg-orange-50/70 rounded border border-orange-200 focus:border-orange-500 focus:bg-white outline-none focus-visible:ring-1 focus-visible:ring-orange-500"
-            title="Nhập số lượng (vd: 0.5)"
-          />
+      {!isDelivered &&
+        (isAdmin ? (
+          <div
+            className="absolute inset-0 bg-white rounded hidden group-hover/cell:flex group-focus-within/cell:flex flex-col items-center justify-center p-0.5 shadow-xs border border-orange-200 z-10 animate-fadeIn"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Ô nhập trực tiếp số lượng (hỗ trợ số thập phân như 0.5) */}
+            <input
+              type="text"
+              inputMode="decimal"
+              aria-label={`Số lượng ${dish.name}`}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              enterKeyHint="done"
+              value={draft !== null ? draft : displayQty}
+              onFocus={(e) => {
+                setDraft(qty > 0 ? displayQty : "");
+                e.target.select();
+              }}
+              onChange={(e) => {
+                if (!isValidQuantityDraft(e.target.value)) return;
+                setDraft(e.target.value);
+              }}
+              onBlur={(e) => commitDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") {
+                  e.currentTarget.blur();
+                } else if (e.key === "Escape") {
+                  setDraft(null);
+                  e.currentTarget.blur();
+                }
+              }}
+              className="w-10 sm:w-12 min-h-[1.25rem] sm:min-h-[1rem] text-center text-fluid-xs font-black text-red-700 leading-tight bg-orange-50/70 rounded border border-orange-200 focus:border-orange-500 focus:bg-white outline-none focus-visible:ring-1 focus-visible:ring-orange-500"
+              title="Nhập số lượng (vd: 0.5)"
+            />
 
-          {/* Hai nút trừ và cộng */}
-          <div className="flex items-center gap-1 mt-0.5">
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setDraft(null);
-                onChangeQty(orderId, dish.id, roundQuantity(Math.max(0, qty - 1)));
-              }}
-              disabled={qty === 0}
-              className={`w-5 min-h-[1rem] rounded flex items-center justify-center font-black text-fluid-xs transition active:scale-90 ${
-                qty > 0
-                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-800'
-                  : 'bg-slate-50 text-slate-300 cursor-not-allowed'
-              }`}
-              title="Giảm 1"
-              aria-label={`Giảm 1 ${dish.name}`}
-            >
-              -
-            </button>
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setDraft(null);
-                onChangeQty(orderId, dish.id, roundQuantity(qty + 1));
-              }}
-              className="w-5 min-h-[1rem] rounded bg-orange-500 hover:bg-orange-600 active:scale-90 text-white font-black text-fluid-xs flex items-center justify-center transition shadow-xs"
-              title="Tăng 1"
-              aria-label={`Tăng 1 ${dish.name}`}
-            >
-              +
-            </button>
+            {/* Hai nút trừ và cộng */}
+            <div className="flex items-center gap-1 mt-0.5">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setDraft(null);
+                  onChangeQty(
+                    orderId,
+                    dish.id,
+                    roundQuantity(Math.max(0, qty - 1)),
+                  );
+                }}
+                disabled={qty === 0}
+                className={`w-5 min-h-[1rem] rounded flex items-center justify-center font-black text-fluid-xs transition active:scale-90 ${
+                  qty > 0
+                    ? "bg-slate-100 hover:bg-slate-200 text-slate-800"
+                    : "bg-slate-50 text-slate-300 cursor-not-allowed"
+                }`}
+                title="Giảm 1"
+                aria-label={`Giảm 1 ${dish.name}`}
+              >
+                -
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setDraft(null);
+                  onChangeQty(orderId, dish.id, roundQuantity(qty + 1));
+                }}
+                className="w-5 min-h-[1rem] rounded bg-orange-500 hover:bg-orange-600 active:scale-90 text-white font-black text-fluid-xs flex items-center justify-center transition shadow-xs"
+                title="Tăng 1"
+                aria-label={`Tăng 1 ${dish.name}`}
+              >
+                +
+              </button>
+            </div>
           </div>
-        </div>
-      ) : (
-        <div
-          onClick={onRequireLogin}
-          className="absolute inset-0 bg-slate-50/95 rounded hidden group-hover/cell:flex items-center justify-center p-0.5 shadow-xs border border-slate-200 z-10 cursor-pointer"
-          title={!isLoggedIn ? 'Bấm để đăng nhập Admin' : 'Chỉ tài khoản Admin mới có quyền cộng/trừ món'}
-        >
-          <Lock className="w-3.5 h-3.5 text-slate-400" />
-        </div>
-      ))}
+        ) : (
+          <div
+            onClick={onRequireLogin}
+            className="absolute inset-0 bg-slate-50/95 rounded hidden group-hover/cell:flex items-center justify-center p-0.5 shadow-xs border border-slate-200 z-10 cursor-pointer"
+            title={
+              !isLoggedIn
+                ? "Bấm để đăng nhập Admin"
+                : "Chỉ tài khoản Admin mới có quyền cộng/trừ món"
+            }
+          >
+            <Lock className="w-3.5 h-3.5 text-slate-400" />
+          </div>
+        ))}
     </td>
   );
 }
@@ -184,32 +202,38 @@ export default function OrderSheetTable({
   scrollToOrderId,
   onScrolledToOrder,
 }: Props) {
-  const { 
-    dailySheet, 
+  const {
+    dailySheet,
     dishes,
-    activeDishes, 
+    activeDishes,
     sessionOrders,
     morningOrders,
     afternoonOrders,
     selectedSession,
     setSelectedSession,
-    quickChangeCell, 
+    quickChangeCell,
     toggleRowDelivered,
-    deleteOrderRow 
+    confirmCashPayment,
+    updateOrderRow,
+    deleteOrderRow,
   } = useOrder();
 
   const { isLoggedIn, isAdmin, openLoginModal } = useAuth();
-  const [searchTerm, setSearchTerm] = useState('');
-  const [viewMode, setViewMode] = useState<ViewMode>('table');
-  const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilter>('all');
+  const [searchTerm, setSearchTerm] = useState("");
+  const [viewMode, setViewMode] = useState<ViewMode>("table");
+  const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilter>("all");
   const [selectedDishId, setSelectedDishId] = useState<string | null>(null);
+  const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
+  const paymentOrder = paymentOrderId
+    ? dailySheet?.orders.find((order) => order.id === paymentOrderId) || null
+    : null;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Khôi phục chế độ hiển thị đã lưu (mặc định luôn là 'table' trên mọi thiết bị)
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
-      if (saved === 'grid' || saved === 'table') {
+      if (saved === "grid" || saved === "table") {
         setViewMode(saved);
       }
     } catch {
@@ -238,8 +262,8 @@ export default function OrderSheetTable({
   }, []);
 
   const handleClearFilters = useCallback(() => {
-    setSearchTerm('');
-    setDeliveryFilter('all');
+    setSearchTerm("");
+    setDeliveryFilter("all");
     setSelectedDishId(null);
   }, []);
 
@@ -262,13 +286,13 @@ export default function OrderSheetTable({
   }, [sessionOrders]);
 
   const hasActiveFilters = Boolean(
-    searchTerm.trim() || deliveryFilter !== 'all' || selectedDishId
+    searchTerm.trim() || deliveryFilter !== "all" || selectedDishId,
   );
 
   // Lọc danh sách đơn thuộc ca hiện tại theo trạng thái, món & từ khóa
   const filteredOrders = sessionOrders.filter((order) => {
-    if (deliveryFilter === 'pending' && order.isDelivered) return false;
-    if (deliveryFilter === 'delivered' && !order.isDelivered) return false;
+    if (deliveryFilter === "pending" && order.isDelivered) return false;
+    if (deliveryFilter === "delivered" && !order.isDelivered) return false;
     if (selectedDishId) {
       const dishQty = roundQuantity(Number(order.items[selectedDishId] || 0));
       if (dishQty <= 0) return false;
@@ -276,18 +300,20 @@ export default function OrderSheetTable({
     if (!searchTerm.trim()) return true;
     const term = searchTerm.toLowerCase();
     return (
-      (order.roomOrAddress || '').toLowerCase().includes(term) ||
-      (order.customerName || '').toLowerCase().includes(term) ||
-      (order.extraNote || '').toLowerCase().includes(term) ||
+      (order.roomOrAddress || "").toLowerCase().includes(term) ||
+      (order.customerName || "").toLowerCase().includes(term) ||
+      (order.extraNote || "").toLowerCase().includes(term) ||
       String(order.stt).includes(term)
     );
   });
 
   const hasTargetInSession = Boolean(
-    scrollToOrderId && sessionOrders.some(order => order.id === scrollToOrderId)
+    scrollToOrderId &&
+    sessionOrders.some((order) => order.id === scrollToOrderId),
   );
   const hasTargetInFiltered = Boolean(
-    scrollToOrderId && filteredOrders.some(order => order.id === scrollToOrderId)
+    scrollToOrderId &&
+    filteredOrders.some((order) => order.id === scrollToOrderId),
   );
 
   // Tự động cuộn xuống cuối danh sách (Table hoặc Grid) sau khi tạo đơn mới thành công
@@ -295,8 +321,8 @@ export default function OrderSheetTable({
     if (!scrollToOrderId || !hasTargetInSession) return;
 
     if (!hasTargetInFiltered) {
-      if (searchTerm) setSearchTerm('');
-      if (deliveryFilter !== 'all') setDeliveryFilter('all');
+      if (searchTerm) setSearchTerm("");
+      if (deliveryFilter !== "all") setDeliveryFilter("all");
       if (selectedDishId) setSelectedDishId(null);
       return;
     }
@@ -305,11 +331,11 @@ export default function OrderSheetTable({
       const container = scrollContainerRef.current;
       if (container) {
         const prefersReducedMotion = window.matchMedia(
-          '(prefers-reduced-motion: reduce)'
+          "(prefers-reduced-motion: reduce)",
         ).matches;
         container.scrollTo({
           top: container.scrollHeight,
-          behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          behavior: prefersReducedMotion ? "auto" : "smooth",
         });
       }
       onScrolledToOrder?.();
@@ -331,18 +357,20 @@ export default function OrderSheetTable({
     return (
       <div className="py-12 sm:py-16 text-center text-slate-400 bg-white rounded-2xl border border-slate-200">
         <div className="inline-block w-7 h-7 sm:w-8 sm:h-8 border-4 border-orange-500 border-t-transparent rounded-full animate-spin mb-2"></div>
-        <p className="text-fluid-xs font-bold text-slate-600">Đang tải dữ liệu Sheet Order...</p>
+        <p className="text-fluid-xs font-bold text-slate-600">
+          Đang tải dữ liệu Sheet Order...
+        </p>
       </div>
     );
   }
 
   // Tính tổng số lượng từng cột cho ca hiện tại
   const columnTotals: Record<string, number> = {};
-  activeDishes.forEach(d => {
+  activeDishes.forEach((d) => {
     columnTotals[d.id] = 0;
   });
 
-  sessionOrders.forEach(order => {
+  sessionOrders.forEach((order) => {
     Object.entries(order.items).forEach(([dishId, qty]) => {
       const cleanQty = roundQuantity(Number(qty));
       if (cleanQty > 0 && columnTotals[dishId] !== undefined) {
@@ -351,7 +379,7 @@ export default function OrderSheetTable({
     });
   });
 
-  const isMorning = selectedSession === 'morning';
+  const isMorning = selectedSession === "morning";
   const selectedDish = selectedDishId ? allDishesMap.get(selectedDishId) : null;
 
   return (
@@ -364,40 +392,50 @@ export default function OrderSheetTable({
           <div className="flex-1 sm:flex-initial flex items-center bg-slate-200/80 rounded-xl sm:rounded-2xl border border-slate-300/80 shadow-xs">
             <button
               type="button"
-              onClick={() => setSelectedSession('morning')}
+              onClick={() => setSelectedSession("morning")}
               className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl text-fluid-xs sm:text-sm font-black transition-all ${
                 isMorning
-                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-orange-500/30'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                  ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-md shadow-orange-500/30"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
               }`}
             >
-              <Sun className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isMorning ? 'text-amber-100 animate-spin-slow' : 'text-amber-500'}`} aria-hidden="true" />
+              <Sun
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isMorning ? "text-amber-100 animate-spin-slow" : "text-amber-500"}`}
+                aria-hidden="true"
+              />
               <span>Sáng</span>
-              <span className={`px-1.5 sm:px-2 py-0.5 rounded-full text-fluid-2xs sm:text-xs font-black tabular-nums ${
-                isMorning 
-                  ? 'bg-white/25 text-white' 
-                  : 'bg-slate-300 text-slate-700'
-              }`}>
+              <span
+                className={`px-1.5 sm:px-2 py-0.5 rounded-full text-fluid-2xs sm:text-xs font-black tabular-nums ${
+                  isMorning
+                    ? "bg-white/25 text-white"
+                    : "bg-slate-300 text-slate-700"
+                }`}
+              >
                 {morningOrders.length}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setSelectedSession('afternoon')}
+              onClick={() => setSelectedSession("afternoon")}
               className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 sm:gap-2 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl text-fluid-xs sm:text-sm font-black transition-all ${
                 !isMorning
-                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/30'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                  ? "bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/30"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
               }`}
             >
-              <Moon className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${!isMorning ? 'text-indigo-200' : 'text-indigo-500'}`} aria-hidden="true" />
+              <Moon
+                className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${!isMorning ? "text-indigo-200" : "text-indigo-500"}`}
+                aria-hidden="true"
+              />
               <span>Chiều</span>
-              <span className={`px-1.5 sm:px-2 py-0.5 rounded-full text-fluid-2xs sm:text-xs font-black tabular-nums ${
-                !isMorning 
-                  ? 'bg-white/25 text-white' 
-                  : 'bg-slate-300 text-slate-700'
-              }`}>
+              <span
+                className={`px-1.5 sm:px-2 py-0.5 rounded-full text-fluid-2xs sm:text-xs font-black tabular-nums ${
+                  !isMorning
+                    ? "bg-white/25 text-white"
+                    : "bg-slate-300 text-slate-700"
+                }`}
+              >
                 {afternoonOrders.length}
               </span>
             </button>
@@ -411,33 +449,39 @@ export default function OrderSheetTable({
           >
             <button
               type="button"
-              onClick={() => handleChangeViewMode('table')}
-              aria-pressed={viewMode === 'table'}
+              onClick={() => handleChangeViewMode("table")}
+              aria-pressed={viewMode === "table"}
               aria-label="Hiển thị dạng bảng"
               title="Dạng bảng"
               className={`flex items-center justify-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg sm:rounded-xl text-fluid-xs font-bold transition ${
-                viewMode === 'table'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                viewMode === "table"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <Table2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+              <Table2
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4"
+                aria-hidden="true"
+              />
               <span className="hidden sm:inline">Bảng</span>
             </button>
 
             <button
               type="button"
-              onClick={() => handleChangeViewMode('grid')}
-              aria-pressed={viewMode === 'grid'}
+              onClick={() => handleChangeViewMode("grid")}
+              aria-pressed={viewMode === "grid"}
               aria-label="Hiển thị dạng lưới"
               title="Dạng lưới (thẻ)"
               className={`flex items-center justify-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg sm:rounded-xl text-fluid-xs font-bold transition ${
-                viewMode === 'grid'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                viewMode === "grid"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <LayoutGrid className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+              <LayoutGrid
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4"
+                aria-hidden="true"
+              />
               <span className="hidden sm:inline">Lưới</span>
             </button>
           </div>
@@ -446,18 +490,21 @@ export default function OrderSheetTable({
         {/* Hàng 2 trên mobile: Search Bar, Dropdown lọc trạng thái & Bếp */}
         <div className="flex items-center gap-1.5 sm:gap-2 flex-1 sm:max-w-xl min-w-0">
           <div className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 bg-white px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl sm:rounded-2xl border border-slate-200 shadow-xs">
-            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 flex-shrink-0" aria-hidden="true" />
+            <Search
+              className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 flex-shrink-0"
+              aria-hidden="true"
+            />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder={`Tìm trong ${isMorning ? 'Ca Sáng' : 'Ca Chiều'} (địa chỉ, tên)...`}
+              placeholder={`Tìm trong ${isMorning ? "Ca Sáng" : "Ca Chiều"} (địa chỉ, tên)...`}
               className="w-full min-w-0 text-fluid-xs sm:text-sm font-medium bg-transparent outline-none placeholder:text-slate-400"
             />
             {searchTerm && (
               <button
                 type="button"
-                onClick={() => setSearchTerm('')}
+                onClick={() => setSearchTerm("")}
                 className="p-0.5 sm:p-1 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100"
                 title="Xóa tìm kiếm"
                 aria-label="Xóa từ khóa tìm kiếm"
@@ -476,15 +523,17 @@ export default function OrderSheetTable({
               id="delivery-status-filter"
               name="deliveryStatus"
               value={deliveryFilter}
-              onChange={(e) => setDeliveryFilter(e.target.value as DeliveryFilter)}
+              onChange={(e) =>
+                setDeliveryFilter(e.target.value as DeliveryFilter)
+              }
               className={`status-filter-select whitespace-nowrap pl-2.5 pr-2 sm:pl-3 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl border text-fluid-xs sm:text-sm font-bold shadow-xs outline-none cursor-pointer transition tabular-nums min-w-[6.7rem] sm:min-w-[7rem] focus-visible:ring-2 focus-visible:ring-orange-500 ${
-                deliveryFilter === 'delivered'
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:border-emerald-400'
-                  : deliveryFilter === 'pending'
+                deliveryFilter === "delivered"
+                  ? "bg-emerald-50 border-emerald-300 text-emerald-800 hover:border-emerald-400"
+                  : deliveryFilter === "pending"
                     ? isMorning
-                      ? 'bg-orange-50 border-orange-300 text-orange-800 hover:border-orange-400'
-                      : 'bg-indigo-50 border-indigo-300 text-indigo-800 hover:border-indigo-400'
-                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                      ? "bg-orange-50 border-orange-300 text-orange-800 hover:border-orange-400"
+                      : "bg-indigo-50 border-indigo-300 text-indigo-800 hover:border-indigo-400"
+                    : "bg-white border-slate-200 text-slate-700 hover:border-slate-300"
               }`}
               title="Lọc theo trạng thái giao hàng"
             >
@@ -519,8 +568,8 @@ export default function OrderSheetTable({
               onClick={() => setSelectedDishId(null)}
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-fluid-2xs sm:text-xs font-bold border transition ${
                 isMorning
-                  ? 'bg-orange-50 text-orange-800 border-orange-300 hover:bg-orange-100'
-                  : 'bg-indigo-50 text-indigo-800 border-indigo-300 hover:bg-indigo-100'
+                  ? "bg-orange-50 text-orange-800 border-orange-300 hover:bg-orange-100"
+                  : "bg-indigo-50 text-indigo-800 border-indigo-300 hover:bg-indigo-100"
               }`}
               title="Bấm để bỏ lọc theo món"
             >
@@ -544,7 +593,7 @@ export default function OrderSheetTable({
       )}
 
       {/* Main Content: Grid View hoặc Table View */}
-      {viewMode === 'grid' ? (
+      {viewMode === "grid" ? (
         <OrderGridView
           orders={filteredOrders}
           totalSessionOrders={sessionOrders.length}
@@ -562,10 +611,11 @@ export default function OrderSheetTable({
           onEditRow={onEditRow}
           onDeleteRow={deleteOrderRow}
           onRequireLogin={openLoginModal}
+          onOpenPayment={(order) => setPaymentOrderId(order.id)}
           scrollContainerRef={scrollContainerRef}
         />
       ) : (
-        <div 
+        <div
           ref={scrollContainerRef}
           tabIndex={0}
           role="region"
@@ -585,21 +635,23 @@ export default function OrderSheetTable({
                   <span className="block text-fluid-note font-black uppercase tracking-wider text-slate-800 leading-tight">
                     ĐỊA CHỈ
                   </span>
-                  <span className="text-fluid-2xs text-slate-500 font-normal">Tên khách hàng</span>
+                  <span className="text-fluid-2xs text-slate-500 font-normal">
+                    Tên khách hàng
+                  </span>
                 </th>
 
                 {/* Dynamic Food Columns matching current session menu */}
                 {activeDishes.map((dish) => {
                   const isFilteredDish = selectedDishId === dish.id;
                   return (
-                    <th 
-                      key={dish.id} 
+                    <th
+                      key={dish.id}
                       className={`py-1.5 sm:py-2 px-0.5 sm:px-1 text-center min-w-[40px] sm:min-w-[62px] border-b-2 border-r border-slate-300 transition-colors ${
                         isFilteredDish
                           ? isMorning
-                            ? 'bg-orange-100/90'
-                            : 'bg-indigo-100/90'
-                          : 'bg-slate-100'
+                            ? "bg-orange-100/90"
+                            : "bg-indigo-100/90"
+                          : "bg-slate-100"
                       }`}
                       title={`${dish.name} - ${formatCurrency(dish.price || 0)}`}
                     >
@@ -624,7 +676,10 @@ export default function OrderSheetTable({
                   Giao
                 </th>
 
-                <th className="py-1.5 sm:py-2.5 px-0.5 sm:px-1 text-center w-14 sm:w-18 border-b-2 border-slate-300 text-fluid-xs font-black uppercase text-slate-800 bg-slate-100">
+                <th
+                  scope="col"
+                  className="py-1.5 sm:py-2.5 px-1 sm:px-2 text-center w-[4.5rem] min-w-[4.5rem] sm:w-20 sm:min-w-[5rem] whitespace-nowrap border-b-2 border-slate-300 text-fluid-xs font-black uppercase text-slate-800 bg-slate-100"
+                >
                   Sửa/Xóa
                 </th>
               </tr>
@@ -634,15 +689,19 @@ export default function OrderSheetTable({
             <tbody>
               {filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={activeDishes.length + 5} style={{height: 'calc(100dvh - 290px)'}} className="py-10 sm:py-12 text-center text-slate-400 font-medium text-fluid-xs">
+                  <td
+                    colSpan={activeDishes.length + 5}
+                    style={{ height: "calc(100dvh - 290px)" }}
+                    className="py-10 sm:py-12 text-center text-slate-400 font-medium text-fluid-xs"
+                  >
                     <div className="flex flex-col items-center justify-center gap-1.5 sm:gap-2">
                       <span className="text-xl sm:text-2xl" aria-hidden="true">
-                        {hasActiveFilters ? '🔎' : isMorning ? '☀️' : '🌙'}
+                        {hasActiveFilters ? "🔎" : isMorning ? "☀️" : "🌙"}
                       </span>
                       <p className="font-semibold text-slate-600">
                         {hasActiveFilters
-                          ? 'Không tìm thấy đơn hàng nào khớp với bộ lọc hiện tại.'
-                          : `Chưa có đơn hàng nào trong ${isMorning ? 'Ca Sáng' : 'Ca Chiều'} ngày này.`}
+                          ? "Không tìm thấy đơn hàng nào khớp với bộ lọc hiện tại."
+                          : `Chưa có đơn hàng nào trong ${isMorning ? "Ca Sáng" : "Ca Chiều"} ngày này.`}
                       </p>
                       {hasActiveFilters ? (
                         <button
@@ -650,20 +709,25 @@ export default function OrderSheetTable({
                           onClick={handleClearFilters}
                           className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold text-fluid-xs hover:bg-slate-800 transition"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          <RotateCcw
+                            className="w-3.5 h-3.5"
+                            aria-hidden="true"
+                          />
                           <span>Xóa tất cả bộ lọc</span>
                         </button>
                       ) : (
                         <>
                           <p className="text-fluid-2xs sm:text-[0.6875rem] text-slate-400">
-                            Bấm nút (+) ở góc dưới bên phải để tạo đơn cho {isMorning ? 'Ca Sáng' : 'Ca Chiều'}!
+                            Bấm nút (+) ở góc dưới bên phải để tạo đơn cho{" "}
+                            {isMorning ? "Ca Sáng" : "Ca Chiều"}!
                           </p>
                           {activeDishes.length === 0 && (
                             <Link
                               href="/menu"
                               className="mt-2 px-3 py-1.5 rounded-xl bg-orange-100 text-orange-800 font-bold text-fluid-xs hover:bg-orange-200 transition"
                             >
-                              Chọn món cho Menu {isMorning ? 'Sáng' : 'Chiều'} ngay &rarr;
+                              Chọn món cho Menu {isMorning ? "Sáng" : "Chiều"}{" "}
+                              ngay &rarr;
                             </Link>
                           )}
                         </>
@@ -674,33 +738,45 @@ export default function OrderSheetTable({
               ) : (
                 filteredOrders.map((order, idx) => {
                   const isDelivered = !!order.isDelivered;
-                  const primaryAddress = order.roomOrAddress || order.customerName || '—';
-                  const secondaryCustomer = order.roomOrAddress ? order.customerName : '';
+                  const isPaid = !!order.isPaid;
+                  const primaryAddress =
+                    order.roomOrAddress || order.customerName || "—";
+                  const secondaryCustomer = order.roomOrAddress
+                    ? order.customerName
+                    : "";
                   const isOddRow = idx % 2 === 1;
-                  const stickyCellBg = isDelivered
-                    ? 'bg-emerald-50'
-                    : isOddRow
-                      ? 'bg-slate-50 group-hover/row:bg-amber-50'
-                      : 'bg-white group-hover/row:bg-amber-50';
+                  const stickyCellBg = isPaid
+                    ? "bg-yellow-20"
+                    : isDelivered
+                      ? "bg-emerald-50"
+                      : isOddRow
+                        ? "bg-slate-50 group-hover/row:bg-amber-50"
+                        : "bg-white group-hover/row:bg-amber-50";
 
                   return (
-                    <tr 
-                      key={order.id} 
+                    <tr
+                      key={order.id}
                       className={`group/row transition-colors ${
-                        isDelivered 
-                          ? 'bg-emerald-50/60' 
-                          : isOddRow 
-                            ? 'bg-slate-50/90 hover:bg-amber-50/40' 
-                            : 'bg-white hover:bg-amber-50/40'
+                        isPaid
+                          ? "bg-yellow-100/20"
+                          : isDelivered
+                            ? "bg-emerald-50/60"
+                            : isOddRow
+                              ? "bg-slate-50/90 hover:bg-amber-50/40"
+                              : "bg-white hover:bg-amber-50/40"
                       }`}
                     >
                       {/* STT */}
-                      <td className={`sticky left-0 z-20 py-1 sm:py-1.5 px-1 sm:px-1.5 w-7 min-w-[1.75rem] max-w-[1.75rem] sm:w-10 sm:min-w-[2.5rem] sm:max-w-[2.5rem] text-center font-bold text-slate-600 border-b border-r border-slate-200 text-fluid-xs transition-colors ${stickyCellBg}`}>
+                      <td
+                        className={`sticky left-0 z-20 py-1 sm:py-1.5 px-1 sm:px-1.5 w-7 min-w-[1.75rem] max-w-[1.75rem] sm:w-10 sm:min-w-[2.5rem] sm:max-w-[2.5rem] text-center font-bold text-slate-600 border-b border-r border-slate-200 text-fluid-xs transition-colors ${stickyCellBg}`}
+                      >
                         {idx + 1}
                       </td>
 
                       {/* Address First, Customer Name Below */}
-                      <td className={`sticky left-7 sm:left-10 z-20 py-1 sm:py-1.5 px-1 sm:px-2.5 border-b border-r border-slate-300 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] transition-colors ${stickyCellBg}`}>
+                      <td
+                        className={`sticky left-7 sm:left-10 z-20 py-1 sm:py-1.5 px-1 sm:px-2.5 border-b border-r border-slate-300 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] transition-colors ${stickyCellBg}`}
+                      >
                         <div className="flex flex-col justify-center">
                           <span className="font-black text-fluid-address text-slate-900 leading-tight">
                             {primaryAddress}
@@ -735,7 +811,9 @@ export default function OrderSheetTable({
                             {order.extraNote}
                           </span>
                         ) : (
-                          <span className="text-slate-300 italic text-fluid-2xs sm:text-[0.6875rem]">—</span>
+                          <span className="text-slate-300 italic text-fluid-2xs sm:text-[0.6875rem]">
+                            —
+                          </span>
                         )}
                       </td>
 
@@ -743,58 +821,111 @@ export default function OrderSheetTable({
                       <td className="py-1 sm:py-1.5 px-0.5 sm:px-1 text-center border-b border-r border-slate-200">
                         <button
                           type="button"
-                          onClick={isAdmin ? () => toggleRowDelivered(order.id) : openLoginModal}
+                          onClick={
+                            isAdmin
+                              ? () => toggleRowDelivered(order.id)
+                              : openLoginModal
+                          }
                           disabled={!isAdmin}
                           aria-pressed={isDelivered}
-                          aria-label={isDelivered ? `Đã giao đơn ${primaryAddress}` : `Đánh dấu đã giao đơn ${primaryAddress}`}
+                          aria-label={
+                            isDelivered
+                              ? `Đã giao đơn ${primaryAddress}`
+                              : `Đánh dấu đã giao đơn ${primaryAddress}`
+                          }
                           className={`w-6 h-6 sm:w-7 sm:h-7 mx-auto rounded-lg flex items-center justify-center transition ${
                             !isAdmin
-                              ? 'opacity-30 cursor-not-allowed bg-slate-100 border border-slate-200 text-slate-300'
-                              : isDelivered 
-                                ? 'bg-emerald-500 text-white shadow-xs active:scale-90' 
-                                : 'border-2 border-slate-300 hover:border-emerald-500 text-slate-300 hover:text-emerald-500 bg-white active:scale-90'
+                              ? "opacity-30 cursor-not-allowed bg-slate-100 border border-slate-200 text-slate-300"
+                              : isDelivered
+                                ? "bg-emerald-500 text-white shadow-xs active:scale-90"
+                                : "border-2 border-slate-300 hover:border-emerald-500 text-slate-300 hover:text-emerald-500 bg-white active:scale-90"
                           }`}
-                          title={!isAdmin ? 'Chỉ tài khoản Admin mới có quyền đánh dấu đã giao' : isDelivered ? 'Đã giao' : 'Chưa giao (bấm để tích)'}
+                          title={
+                            !isAdmin
+                              ? "Chỉ tài khoản Admin mới có quyền đánh dấu đã giao"
+                              : isDelivered
+                                ? "Đã giao"
+                                : "Chưa giao (bấm để tích)"
+                          }
                         >
-                          <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[3]" aria-hidden="true" />
+                          <Check
+                            className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[3]"
+                            aria-hidden="true"
+                          />
                         </button>
                       </td>
 
-                      {/* Actions (Edit / Delete) - Ẩn khi đã giao, chỉ Admin mới có quyền */}
+                      {/* Đơn đã giao: mở bill; chưa giao: sửa / xóa */}
                       <td className="py-1 sm:py-1.5 px-0.5 sm:px-1 text-center border-b border-slate-200">
-                        {!isDelivered && (
+                        {isDelivered ? (
+                          <button
+                            type="button"
+                            onClick={() => setPaymentOrderId(order.id)}
+                            className={`whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-black transition ${order.isPaid ? "bg-emerald-600 text-white" : "bg-orange-100 text-orange-800 hover:bg-orange-200"}`}
+                          >
+                            {order.isPaid
+                              ? order.paymentMethod === "bank_transfer"
+                                ? "Đã CK"
+                                : "Tiền mặt"
+                              : "Bill / QR"}
+                          </button>
+                        ) : (
                           <div className="flex items-center justify-center gap-0.5">
                             <button
                               type="button"
-                              onClick={isAdmin ? () => onEditRow(order) : openLoginModal}
+                              onClick={
+                                isAdmin
+                                  ? () => onEditRow(order)
+                                  : openLoginModal
+                              }
                               disabled={!isAdmin}
                               aria-label={`Sửa đơn ${primaryAddress}`}
                               className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center transition ${
                                 !isAdmin
-                                  ? 'opacity-25 cursor-not-allowed text-slate-300'
-                                  : 'text-slate-500 hover:text-orange-600 hover:bg-orange-100/70 active:scale-90'
+                                  ? "opacity-25 cursor-not-allowed text-slate-300"
+                                  : "text-slate-500 hover:text-orange-600 hover:bg-orange-100/70 active:scale-90"
                               }`}
-                              title={!isAdmin ? 'Chỉ tài khoản Admin mới có quyền sửa đơn' : 'Sửa đơn'}
+                              title={
+                                !isAdmin
+                                  ? "Chỉ tài khoản Admin mới có quyền sửa đơn"
+                                  : "Sửa đơn"
+                              }
                             >
-                              <Edit className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5]" aria-hidden="true" />
+                              <Edit
+                                className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5]"
+                                aria-hidden="true"
+                              />
                             </button>
                             <button
                               type="button"
-                              onClick={isAdmin ? () => {
-                                if (confirm(`Xóa đơn "${primaryAddress}"?`)) {
-                                  deleteOrderRow(order.id);
-                                }
-                              } : openLoginModal}
+                              onClick={
+                                isAdmin
+                                  ? () => {
+                                      if (
+                                        confirm(`Xóa đơn "${primaryAddress}"?`)
+                                      ) {
+                                        deleteOrderRow(order.id);
+                                      }
+                                    }
+                                  : openLoginModal
+                              }
                               disabled={!isAdmin}
                               aria-label={`Xóa đơn ${primaryAddress}`}
                               className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center transition ${
                                 !isAdmin
-                                  ? 'opacity-25 cursor-not-allowed text-slate-300'
-                                  : 'text-slate-400 hover:text-red-600 hover:bg-red-50 active:scale-90'
+                                  ? "opacity-25 cursor-not-allowed text-slate-300"
+                                  : "text-slate-400 hover:text-red-600 hover:bg-red-50 active:scale-90"
                               }`}
-                              title={!isAdmin ? 'Chỉ tài khoản Admin mới có quyền xóa đơn' : 'Xóa đơn'}
+                              title={
+                                !isAdmin
+                                  ? "Chỉ tài khoản Admin mới có quyền xóa đơn"
+                                  : "Xóa đơn"
+                              }
                             >
-                              <Trash2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5]" aria-hidden="true" />
+                              <Trash2
+                                className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[2.5]"
+                                aria-hidden="true"
+                              />
                             </button>
                           </div>
                         )}
@@ -808,12 +939,27 @@ export default function OrderSheetTable({
             {/* Sticky Bottom: Cố định Footer Tổng Bếp Làm khi cuộn (bấm số để lọc theo món) */}
             <tbody className="sticky bottom-0 z-30">
               <tr className="bg-slate-100 text-slate-900 shadow-xs">
-                <td colSpan={2} className="sticky left-0 z-40 py-1.5 sm:py-2.5 px-1.5 sm:px-2.5 font-black text-fluid-xs uppercase tracking-wider border-t-2 border-r border-slate-300 bg-slate-100 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)]">
+                <td
+                  colSpan={2}
+                  className="sticky left-0 z-40 py-1.5 sm:py-2.5 px-1.5 sm:px-2.5 font-black text-fluid-xs uppercase tracking-wider border-t-2 border-r border-slate-300 bg-slate-100 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)]"
+                >
                   <div className="flex items-center gap-2">
                     <span className="flex items-center gap-1 sm:gap-1.5">
-                      {isMorning ? <Sun className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-500" aria-hidden="true" /> : <Moon className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-indigo-600" aria-hidden="true" />}
+                      {isMorning ? (
+                        <Sun
+                          className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-500"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Moon
+                          className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-indigo-600"
+                          aria-hidden="true"
+                        />
+                      )}
                     </span>
-                    <span className={`text-fluid-xs font-black tabular-nums ${isMorning ? 'text-orange-700' : 'text-indigo-700'}`}>
+                    <span
+                      className={`text-fluid-xs font-black tabular-nums ${isMorning ? "text-orange-700" : "text-indigo-700"}`}
+                    >
                       {sessionOrders.length} đơn
                     </span>
                   </div>
@@ -824,29 +970,31 @@ export default function OrderSheetTable({
                   const total = columnTotals[dish.id] || 0;
                   const isFilteredDish = selectedDishId === dish.id;
                   return (
-                    <td 
-                      key={dish.id} 
+                    <td
+                      key={dish.id}
                       className={`py-1.5 sm:py-2.5 px-0.5 text-center border-t-2 border-r border-slate-300 transition-colors ${
                         isFilteredDish
                           ? isMorning
-                            ? 'bg-orange-100/90'
-                            : 'bg-indigo-100/90'
-                          : 'bg-slate-100'
+                            ? "bg-orange-100/90"
+                            : "bg-indigo-100/90"
+                          : "bg-slate-100"
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => handleToggleDishFilter(dish.id)}
                         aria-pressed={isFilteredDish}
-                        title={`${isFilteredDish ? 'Bỏ lọc' : 'Lọc đơn có'} ${dish.name} (${formatQuantity(total)} phần)`}
+                        title={`${isFilteredDish ? "Bỏ lọc" : "Lọc đơn có"} ${dish.name} (${formatQuantity(total)} phần)`}
                         className={`inline-block px-1 sm:px-1.5 py-0.5 rounded-md text-fluid-sm font-black tabular-nums transition active:scale-90 ${
                           isFilteredDish
                             ? isMorning
-                              ? 'bg-orange-600 text-white ring-2 ring-orange-400 ring-offset-1 shadow-xs'
-                              : 'bg-indigo-600 text-white ring-2 ring-indigo-400 ring-offset-1 shadow-xs'
-                            : total > 0 
-                              ? (isMorning ? 'bg-orange-600 hover:bg-orange-700 text-white shadow-xs' : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs')
-                              : 'text-slate-400 hover:text-slate-600'
+                              ? "bg-orange-600 text-white ring-2 ring-orange-400 ring-offset-1 shadow-xs"
+                              : "bg-indigo-600 text-white ring-2 ring-indigo-400 ring-offset-1 shadow-xs"
+                            : total > 0
+                              ? isMorning
+                                ? "bg-orange-600 hover:bg-orange-700 text-white shadow-xs"
+                                : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+                              : "text-slate-400 hover:text-slate-600"
                         }`}
                       >
                         {formatQuantity(total)}
@@ -855,9 +1003,12 @@ export default function OrderSheetTable({
                   );
                 })}
 
-                <td colSpan={3} className="py-1.5 sm:py-2.5 px-1.5 sm:px-2 text-right border-t-2 border-slate-300 bg-slate-100">
+                <td
+                  colSpan={3}
+                  className="py-1.5 sm:py-2.5 px-1.5 sm:px-2 text-right border-t-2 border-slate-300 bg-slate-100"
+                >
                   <span className="text-fluid-2xs sm:text-[0.6875rem] text-slate-500 font-semibold">
-                    {isMorning ? '☀️ Ca Sáng' : '🌙 Ca Chiều'}
+                    {isMorning ? "☀️ Ca Sáng" : "🌙 Ca Chiều"}
                   </span>
                 </td>
               </tr>
@@ -865,6 +1016,16 @@ export default function OrderSheetTable({
           </table>
         </div>
       )}
+      <PaymentBillModal
+        order={paymentOrder}
+        dishes={dishes}
+        isAdmin={isAdmin}
+        onClose={() => setPaymentOrderId(null)}
+        onConfirmCash={confirmCashPayment}
+        onUpdateDiscount={(orderId, discountAmount) =>
+          updateOrderRow(orderId, { discountAmount })
+        }
+      />
     </div>
   );
 }

@@ -72,11 +72,14 @@ function parseVnd(input: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-const DEFAULT_ORDER_CODE = '\\bDH\\s?-?\\d{3,}\\b';
+const DEFAULT_ORDER_CODE = '\\b(?:KOVQRCO[A-Z0-9]{6,18}|DH\\s?-?\\d{3,})\\b';
 
 export function getOrderCodeRegex(): RegExp {
-  const src =
-    (typeof process !== 'undefined' && process.env?.BANK_ORDER_CODE_REGEX) || DEFAULT_ORDER_CODE;
+  const configured = typeof process !== 'undefined' && process.env?.BANK_ORDER_CODE_REGEX;
+  // Luôn nhận KOVQRCO, kể cả khi cửa hàng còn cấu hình regex mã đơn cũ (DH...).
+  const src = configured
+    ? `(?:\\bKOVQRCO[A-Z0-9]{6,18}\\b|${configured})`
+    : DEFAULT_ORDER_CODE;
   return new RegExp(src, 'i');
 }
 

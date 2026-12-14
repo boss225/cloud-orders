@@ -13,7 +13,8 @@ import {
   QueryConstraint,
 } from 'firebase/firestore';
 import { getFirebaseInstance } from './firebase';
-import { DailySheet, Dish } from '@/types';
+import { DailySheet, Dish, OrderRow } from '@/types';
+import { getOrderPaymentCode } from '@/lib/payment';
 import { BankEvent } from './bankNotification';
 
 export type BankEventsRangeFilter = 'today' | 'yesterday' | '7d';
@@ -327,4 +328,56 @@ export async function clearBankEventsInFirestore(): Promise<void> {
     }
     await batch.commit();
   }
+}
+
+/** Đánh dấu chuyển khoản chỉ khi mã nội dung và số tiền của đơn khớp chính xác. */
+export async function settleOrderFromBankEvent(
+  paymentCode: string,
+  amount: number,
+  eventId: string
+): Promise<{ settled: boolean; reason?: string }> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+
+  const sheets = await getDocs(collection(db, 'daily_sheets'));
+  const dishesDoc = await getDocs(collection(db, 'meta'));
+  const dishesData = dishesDoc.docs.find((d) => d.id === 'dishes')?.data();
+  const dishPrices = new Map<string, number>(
+    (Array.isArray(dishesData?.dishes) ? dishesData.dishes : []).map((dish: Dish) => [
+      dish.id,
+      Number(dish.price) || 0,
+    ])
+  );
+  for (const sheetDoc of sheets.docs) {
+    const sheet = normalizeSheet(sheetDoc.data(), sheetDoc.id);
+    const order = sheet.orders.find((candidate) => getOrderPaymentCode(candidate.id) === paymentCode);
+    if (!order) continue;
+    if (order.isPaid) return { settled: false, reason: 'already_paid' };
+    const subtotal = Math.round(
+      Object.entries(order.items || {}).reduce(
+        (sum, [dishId, qty]) => sum + (Number(qty) || 0) * (dishPrices.get(dishId) || 0),
+        0
+      )
+    );
+    const expectedAmount = Math.max(0, subtotal - Math.max(0, Math.round(order.discountAmount || 0)));
+    if (expectedAmount !== amount) return { settled: false, reason: 'amount_mismatch' };
+
+    const now = new Date().toISOString();
+    const orders = sheet.orders.map((candidate: OrderRow) =>
+      candidate.id === order.id
+        ? {
+            ...candidate,
+            isPaid: true,
+            status: 'paid' as const,
+            paymentMethod: 'bank_transfer' as const,
+            paidAt: now,
+            paymentEventId: eventId,
+            updatedAt: now,
+          }
+        : candidate
+    );
+    await setDoc(sheetDoc.ref, clean({ ...sheet, orders, updatedAt: now }));
+    return { settled: true };
+  }
+  return { settled: false, reason: 'order_not_found' };
 }

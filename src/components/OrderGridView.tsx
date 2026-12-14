@@ -32,6 +32,7 @@ interface OrderGridViewProps {
   onEditRow: (order: OrderRow) => void;
   onDeleteRow: (orderId: string) => void;
   onRequireLogin: () => void;
+  onOpenPayment: (order: OrderRow) => void;
   scrollContainerRef: React.RefObject<HTMLDivElement>;
 }
 
@@ -112,6 +113,7 @@ export default function OrderGridView({
   onEditRow,
   onDeleteRow,
   onRequireLogin,
+  onOpenPayment,
   scrollContainerRef,
 }: OrderGridViewProps) {
   return (
@@ -182,7 +184,7 @@ export default function OrderGridView({
                   }`}
                 >
                   {/* 1. Header: STT + Địa chỉ / Tên khách + Nút tích Giao gọn */}
-                  <header className="flex items-start justify-between gap-1.5 sm:gap-2 px-2 sm:px-3 pt-2 sm:pt-2.5 pb-1.5 sm:pb-2 border-b border-slate-100/90">
+                  <header className="flex items-start justify-between gap-1.5 sm:gap-2 px-2 sm:px-3 pt-2 sm:pt-2.5 pb-1.5 sm:pb-2 border-b border-slate-100/90 bg-pink-100/20 rounded-t-xl">
                     <div className="flex items-start gap-1.5 sm:gap-2 min-w-0 flex-1">
                       <span
                         className={`shrink-0 inline-flex items-center justify-center min-w-[1.35rem] sm:min-w-[1.625rem] h-5 sm:h-6 px-1 sm:px-1.5 rounded-md sm:rounded-lg text-[10px] sm:text-fluid-2xs font-black tabular-nums ${
@@ -339,10 +341,10 @@ export default function OrderGridView({
                     </div>
 
                     {isDelivered ? (
-                      <span className="order-card-delivered-pill items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100/90 text-emerald-800 text-fluid-2xs font-bold shrink-0">
-                        <Check className="w-3 h-3 stroke-[3]" aria-hidden="true" />
-                        <span>Đã giao</span>
-                      </span>
+                      <button type="button" onClick={() => onOpenPayment(order)} className={`order-card-delivered-pill inline-flex items-center gap-1 px-2 py-1 rounded-md text-fluid-2xs font-bold shrink-0 ${order.isPaid ? 'bg-emerald-600 text-white' : 'bg-orange-100 text-orange-800 hover:bg-orange-200'}`} title="Mở bill thanh toán">
+                        {order.isPaid ? <Check className="w-3 h-3 stroke-[3]" aria-hidden="true" /> : null}
+                        <span>{order.isPaid ? (order.paymentMethod === 'bank_transfer' ? 'Đã CK' : 'Tiền mặt') : 'Bill / QR'}</span>
+                      </button>
                     ) : (
                       <div className="flex items-center gap-1.5 sm:gap-1 shrink-0">
                         <button

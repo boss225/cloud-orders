@@ -5,6 +5,7 @@ import {
   saveBankEventToFirestore,
   hasRecentBankEventHash,
   fetchBankEventsFromFirestore,
+  settleOrderFromBankEvent,
   BANK_EVENTS_FILTER_LIMITS,
   MAX_BANK_EVENTS,
 } from '@/lib/firestoreSync';
@@ -85,12 +86,11 @@ async function readIncoming(req: NextRequest): Promise<Incoming> {
   return { text: bodyText, title: null, body: null, bank: req.nextUrl.searchParams.get('bank'), meta: {} };
 }
 
-/** TODO: nối vào nghiệp vụ thật (xác nhận đơn trong Firestore, ghi sổ thu chi...). */
 async function handleTransaction(evt: BankEvent) {
   if (evt.duplicate || evt.direction !== 'in' || !evt.amount) return;
   if (evt.orderCode) {
-    // Ví dụ: tìm đơn evt.orderCode, so khớp CHÍNH XÁC số tiền evt.amount rồi mới đánh dấu đã thanh toán.
-    console.log(`[bank-webhook] Đơn ${evt.orderCode} nhận ${evt.amount.toLocaleString('vi-VN')}đ`);
+    const result = await settleOrderFromBankEvent(evt.orderCode, evt.amount, evt.id);
+    console.log(`[bank-webhook] ${evt.orderCode}: ${result.settled ? 'đã xác nhận' : result.reason || 'không xác nhận'}`);
   }
 }
 

@@ -1,5 +1,6 @@
 export type UserRole = 'admin' | 'user';
 export type MenuSession = 'morning' | 'afternoon';
+export type PaymentMethod = 'cash' | 'bank_transfer';
 
 export interface UserProfile {
   phone: string;
@@ -33,6 +34,10 @@ export interface OrderRow {
   extraNote?: string;       // Ghi chú ngoài lề (ví dụ: + Pizza, 6 cái dẻo...)
   status: 'pending' | 'preparing' | 'ready' | 'delivered' | 'paid';
   isPaid?: boolean;
+  paymentMethod?: PaymentMethod;
+  paidAt?: string;
+  paymentEventId?: string;
+  discountAmount?: number;
   isDelivered?: boolean;
   hasCheckmark?: boolean;
   totalPrice?: number;

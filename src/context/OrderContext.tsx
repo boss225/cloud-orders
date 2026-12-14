@@ -44,6 +44,7 @@ interface OrderContextType {
   afternoonOrders: OrderRow[];
   isLoading: boolean;
   activeSalesDays: ActiveSalesDayInfo[];
+  allDailySheets: DailySheet[];
   savedDaysCount: number;
   isFirebaseConfigured: boolean;
   // Order actions
@@ -52,6 +53,7 @@ interface OrderContextType {
   deleteOrderRow: (rowId: string) => void;
   quickChangeCell: (rowId: string, dishId: string, qty: number) => void;
   toggleRowDelivered: (rowId: string) => void;
+  confirmCashPayment: (rowId: string) => void;
   // Dish & Menu actions
   addOrUpdateDish: (dish: Dish) => Promise<void>;
   deleteDish: (dishId: string) => Promise<void>;
@@ -93,6 +95,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   const [dailySheet, setDailySheet] = useState<DailySheet | null>(() => emptySheet(getTodayString()));
   const [isLoading, setIsLoading] = useState(true);
   const [activeSalesDays, setActiveSalesDays] = useState<ActiveSalesDayInfo[]>([]);
+  const [allDailySheets, setAllDailySheets] = useState<DailySheet[]>([]);
   const [isFirebaseConfigured, setIsFirebaseConfigured] = useState<boolean>(false);
 
   useEffect(() => {
@@ -107,6 +110,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     if (!isLoggedIn) {
       setDishes([]);
       setActiveSalesDays([]);
+      setAllDailySheets([]);
       return;
     }
 
@@ -123,6 +127,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     });
 
     const unsubDays = subscribeAllSheets((sheets) => {
+      setAllDailySheets(sheets);
       const days = sheets
         .filter((s) => s.orders && s.orders.length > 0)
         .sort((a, b) => b.date.localeCompare(a.date))
@@ -325,6 +330,36 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     persistSheet({ ...dailySheet, orders: newOrders });
   };
 
+  // Xác nhận tại quầy: bấm lần 1 đánh dấu đã thu tiền mặt, bấm lần nữa để hoàn tác.
+  const confirmCashPayment = (rowId: string) => {
+    if (!dailySheet) return;
+    const now = new Date().toISOString();
+    const newOrders = dailySheet.orders.map((row) =>
+      row.id === rowId
+        ? row.isPaid
+          ? {
+              ...row,
+              isPaid: false,
+              status: row.isDelivered ? ('delivered' as const) : ('pending' as const),
+              paymentMethod: undefined,
+              paidAt: undefined,
+              paymentEventId: undefined,
+              updatedAt: now,
+            }
+          : {
+              ...row,
+              isPaid: true,
+              status: 'paid' as const,
+              paymentMethod: 'cash' as const,
+              paidAt: now,
+              paymentEventId: undefined,
+              updatedAt: now,
+            }
+        : row
+    );
+    persistSheet({ ...dailySheet, orders: newOrders });
+  };
+
   // MÓN ĂN & MENU: Ghi lên Firebase
   const addOrUpdateDish = async (dish: Dish) => {
     let updated: Dish[];
@@ -491,6 +526,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         afternoonOrders,
         isLoading,
         activeSalesDays,
+      allDailySheets,
         savedDaysCount: activeSalesDays.length,
         isFirebaseConfigured,
         addOrderRow,
@@ -498,6 +534,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         deleteOrderRow,
         quickChangeCell,
         toggleRowDelivered,
+        confirmCashPayment,
         addOrUpdateDish,
         deleteDish,
         toggleDishInDailyMenu,
