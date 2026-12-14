@@ -583,7 +583,6 @@ export default function InvoicePage() {
                                 {e.amount != null ? `+${vnd(e.amount)}` : '—'}
                               </span>
                               <Badge cls="bg-slate-100 text-slate-700">{e.bank || 'Không rõ bank'}</Badge>
-                              {e.orderCode && <Badge cls="bg-orange-100 text-orange-700">{e.orderCode}</Badge>}
                               {e.duplicate && <Badge cls="bg-slate-200 text-slate-600">Trùng</Badge>}
                             </div>
 

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import html2canvas from "html2canvas";
 import {
+  Check,
   CheckCircle2,
   Copy,
   CreditCard,
@@ -12,7 +13,7 @@ import {
 } from "lucide-react";
 import { Dish, OrderRow } from "@/types";
 import { formatQuantity, roundQuantity } from "@/lib/utils";
-import { getVietQrUrl } from "@/lib/payment";
+import { getVietQrUrl, rasterizeQrToPngDataUrl } from "@/lib/payment";
 
 interface Props {
   order: OrderRow | null;
@@ -34,8 +35,10 @@ export default function PaymentBillModal({
   onUpdateDiscount,
 }: Props) {
   const billRef = useRef<HTMLDivElement>(null);
+  const qrPromiseRef = useRef<Promise<string> | null>(null);
   const [discountDraft, setDiscountDraft] = useState("");
   const [debouncedDiscount, setDebouncedDiscount] = useState(0);
+  const [qrPngUrl, setQrPngUrl] = useState("");
   const [qrLoadError, setQrLoadError] = useState(false);
   const [qrRetryKey, setQrRetryKey] = useState(0);
   const [copiedImage, setCopiedImage] = useState(false);
@@ -92,8 +95,35 @@ export default function PaymentBillModal({
     : "";
 
   useEffect(() => {
+    if (!qrUrl || order?.isPaid) {
+      setQrPngUrl("");
+      qrPromiseRef.current = null;
+      return;
+    }
+
+    const controller = new AbortController();
     setQrLoadError(false);
-  }, [qrUrl]);
+
+    const task = rasterizeQrToPngDataUrl(qrUrl, controller.signal)
+      .then((dataUrl) => {
+        if (!controller.signal.aborted) {
+          setQrPngUrl(dataUrl);
+        }
+        return dataUrl;
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted && (err as Error)?.name !== "AbortError") {
+          setQrPngUrl("");
+          setQrLoadError(true);
+        }
+        return "";
+      });
+
+    qrPromiseRef.current = task;
+    return () => {
+      controller.abort();
+    };
+  }, [qrUrl, order?.isPaid]);
 
   if (!order) return null;
 
@@ -123,48 +153,119 @@ export default function PaymentBillModal({
     if (normalized !== (order.discountAmount || 0))
       onUpdateDiscount(order.id, normalized);
   };
-  const createBillFile = async (): Promise<File | null> => {
+  const createBillBlob = async (): Promise<Blob | null> => {
     if (!billRef.current) return null;
     setIsExporting(true);
     try {
+      if (!order.isPaid && !qrLoadError && qrPromiseRef.current) {
+        await qrPromiseRef.current.catch(() => undefined);
+        await new Promise<void>((resolve) =>
+          window.requestAnimationFrame(() => resolve()),
+        );
+      }
+
+      const images = Array.from(billRef.current.querySelectorAll("img"));
+      await Promise.all(
+        images.map(async (img) => {
+          if (!img.complete) {
+            await new Promise<void>((resolve) => {
+              img.addEventListener("load", () => resolve(), { once: true });
+              img.addEventListener("error", () => resolve(), { once: true });
+            });
+          }
+          if (typeof img.decode === "function") {
+            await img.decode().catch(() => undefined);
+          }
+        }),
+      );
+
       const canvas = await html2canvas(billRef.current, {
         backgroundColor: "#ffffff",
         scale: 2,
         useCORS: true,
         logging: false,
+        windowWidth: 1024,
+        onclone: (clonedDoc, clonedEl) => {
+          // Tailwind Preflight sets `img { display: block }`, which breaks html2canvas
+          // FontMetrics baseline measurement and shifts all text downward onto borders.
+          const fixStyle = clonedDoc.createElement("style");
+          fixStyle.textContent = `
+            img { display: inline-block !important; }
+            [data-bill-root] img { display: block !important; }
+          `;
+          clonedDoc.head.appendChild(fixStyle);
+
+          let ancestor = clonedEl.parentElement;
+          while (ancestor && ancestor !== clonedDoc.body) {
+            ancestor.style.overflow = "visible";
+            ancestor.style.maxHeight = "none";
+            ancestor.style.height = "auto";
+            ancestor = ancestor.parentElement;
+          }
+
+          clonedEl.style.width = "430px";
+          clonedEl.style.maxWidth = "430px";
+          clonedEl.style.padding = "16px";
+          clonedEl.style.boxSizing = "border-box";
+        },
       });
-      const blob = await new Promise<Blob | null>((resolve) =>
+      return await new Promise<Blob | null>((resolve) =>
         canvas.toBlob(resolve, "image/png"),
       );
-      return blob
-        ? new File([blob], `hoa-don-${invoiceNo}.png`, { type: "image/png" })
-        : null;
     } finally {
       setIsExporting(false);
     }
   };
-  const downloadBill = async () => {
-    const file = await createBillFile();
-    if (!file) return;
-    const url = URL.createObjectURL(file);
+  const saveBlobAsFile = (blob: Blob) => {
+    const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = file.name;
+    anchor.download = `hoa-don-${invoiceNo}.png`;
     anchor.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const downloadBill = async () => {
+    const blob = await createBillBlob();
+    if (!blob) return;
+    saveBlobAsFile(blob);
   };
   const copyBillImage = async () => {
-    const file = await createBillFile();
-    if (!file) return;
-    try {
-      await navigator.clipboard.write([
-        new ClipboardItem({ "image/png": file }),
-      ]);
-      setCopiedImage(true);
-      window.setTimeout(() => setCopiedImage(false), 1500);
-    } catch {
-      await downloadBill();
+    const blobPromise = createBillBlob();
+    if (
+      typeof ClipboardItem !== "undefined" &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.write === "function"
+    ) {
+      try {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            "image/png": blobPromise.then((blob) => {
+              if (!blob) throw new Error("Export failed");
+              return blob;
+            }),
+          }),
+        ]);
+        setCopiedImage(true);
+        window.setTimeout(() => setCopiedImage(false), 1500);
+        return;
+      } catch {
+        const blob = await blobPromise;
+        if (!blob) return;
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ "image/png": blob }),
+          ]);
+          setCopiedImage(true);
+          window.setTimeout(() => setCopiedImage(false), 1500);
+          return;
+        } catch {
+          saveBlobAsFile(blob);
+          return;
+        }
+      }
     }
+    const blob = await blobPromise;
+    if (blob) saveBlobAsFile(blob);
   };
 
   return (
@@ -197,48 +298,49 @@ export default function PaymentBillModal({
         <div className="flex-1 overflow-y-auto p-3 sm:p-4">
           <div
             ref={billRef}
-            className="mx-auto w-full max-w-[430px] bg-white p-2 text-slate-950"
+            data-bill-root=""
+            className="mx-auto w-full max-w-[430px] bg-white p-4 text-slate-950"
           >
-            <div className="mb-2 flex items-center justify-between gap-4 border-b-2 pl-2">
+            <div className="mb-3 flex items-center justify-between gap-4 border-b-2 border-slate-200 pb-2.5 pl-1">
               <img
                 src="/nha-may-invoice-logo.png"
                 alt="Nhà Mây Handmade"
-                className="h-16 w-16 object-contain object-left sm:h-18 sm:w-18"
+                className="h-16 w-16 shrink-0"
               />
-              <p className="text-right text-xs leading-5">
-                <span className="font-bold">Số:</span> {invoiceNo}
+              <p className="text-right text-xs leading-5 text-slate-700">
+                <span className="font-bold text-slate-950">Số:</span> {invoiceNo}
                 <br />
-                <span className="font-bold">Ngày:</span> {issueDate}
+                <span className="font-bold text-slate-950">Ngày:</span> {issueDate}
               </p>
             </div>
-            <div className="mb-4 flex justify-between gap-4 text-sm">
-              <span className="font-bold">Nơi nhận:</span>
+            <div className="mb-4 flex items-baseline justify-between gap-4 text-sm">
+              <span className="shrink-0 font-bold">Nơi nhận:</span>
               <span className="text-right font-bold">
                 {order.roomOrAddress || "—"}
                 {order.customerName ? ` · ${order.customerName}` : ""}
               </span>
             </div>
-            <table className="w-full border-collapse text-xs sm:text-sm">
+            <table className="w-full border-separate border-spacing-0 text-sm">
               <thead>
-                <tr className="bg-slate-50">
-                  <th className="border-b border-slate-200 p-2 text-left">
+                <tr>
+                  <th className="border-b border-slate-200 bg-slate-50 p-2 text-left font-bold">
                     Món
                   </th>
-                  <th className="border-b border-slate-200 p-2 text-left">
+                  <th className="border-b border-slate-200 bg-slate-50 p-2 text-left font-bold">
                     SL x Giá
                   </th>
-                  <th className="border-b border-slate-200 p-2 text-right">
+                  <th className="border-b border-slate-200 bg-slate-50 p-2 text-right font-bold">
                     Tổng
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {lines.map((line, index) => (
+                {lines.map((line) => (
                   <tr key={line.dishId}>
                     <td className="border-b border-slate-200 p-2 font-medium">
                       {line.name}
                     </td>
-                    <td className="border-b border-slate-200 p-2  text-left whitespace-nowrap">
+                    <td className="border-b border-slate-200 p-2 text-left whitespace-nowrap">
                       {formatQuantity(line.qty)} x {plainVnd(line.price)}
                     </td>
                     <td className="border-b border-slate-200 p-2 text-right font-medium whitespace-nowrap">
@@ -249,10 +351,10 @@ export default function PaymentBillModal({
               </tbody>
             </table>
             <div
-              className={`mt-5 ${order.isPaid ? "" : "grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-3"}`}
+              className={`mt-5 ${order.isPaid ? "" : "flex items-center gap-4"}`}
             >
               {!order.isPaid && (
-                <div className="flex flex-col items-center">
+                <div className="flex h-20 w-20 shrink-0 items-center justify-center">
                   {qrLoadError ? (
                     <button
                       type="button"
@@ -260,42 +362,47 @@ export default function PaymentBillModal({
                         setQrLoadError(false);
                         setQrRetryKey((prev) => prev + 1);
                       }}
-                      className="flex h-24 w-24 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 p-2 text-center text-[11px] font-semibold text-slate-600 hover:bg-slate-100 sm:h-28 sm:w-28"
+                      className="flex h-20 w-20 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 p-1 text-center text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
                     >
                       <span>Không tải được QR</span>
                       <span className="mt-1 text-orange-600 underline">
                         Thử lại
                       </span>
                     </button>
-                  ) : (
+                  ) : qrPngUrl ? (
                     <img
-                      src={qrUrl}
-                      crossOrigin="anonymous"
+                      src={qrPngUrl}
                       alt={`thanh toán ${plainVnd(qrPayable)} đồng`}
-                      onError={() => setQrLoadError(true)}
-                      className={`h-18 w-18 bg-white object-contain transition-opacity ${
+                      className={`h-20 w-20 bg-white transition-opacity ${
                         discount !== debouncedDiscount
                           ? "opacity-55"
                           : "opacity-100"
                       }`}
                     />
+                  ) : (
+                    <div
+                      aria-label="Đang tạo mã QR"
+                      className="h-20 w-20 animate-pulse rounded bg-slate-100"
+                    />
                   )}
                 </div>
               )}
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between">
+              <div className="min-w-0 flex-1 text-sm">
+                <div className="flex justify-between gap-2">
                   <span>Tổng tiền:</span>
-                  <span>{plainVnd(subtotal)} ₫</span>
+                  <span className="whitespace-nowrap">{plainVnd(subtotal)} ₫</span>
                 </div>
                 {discount > 0 && (
-                  <div className="flex justify-between">
+                  <div className="mt-2 flex justify-between gap-2">
                     <span>Giảm giá:</span>
-                    <span>{plainVnd(discount)} ₫</span>
+                    <span className="whitespace-nowrap">{plainVnd(discount)} ₫</span>
                   </div>
                 )}
-                <div className="mt-3 flex justify-between border-t-2 pt-3 text-md">
+                <div className="mt-3 flex justify-between gap-2 border-t-2 border-slate-200 pt-3 text-[15px]">
                   <span className="font-bold">Tổng thanh toán:</span>
-                  <span className="font-bold">{plainVnd(payable)} ₫</span>
+                  <span className="whitespace-nowrap font-bold">
+                    {plainVnd(payable)} ₫
+                  </span>
                 </div>
               </div>
             </div>
@@ -340,7 +447,11 @@ export default function PaymentBillModal({
               disabled={isExporting}
               className="flex items-center justify-center gap-1 rounded-xl bg-orange-600 px-2 py-2.5 text-xs font-black text-white hover:bg-orange-700 disabled:opacity-60"
             >
-              <Copy className="h-4 w-4" />
+              {copiedImage ? (
+                <Check className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Copy className="h-4 w-4" aria-hidden="true" />
+              )}
               {copiedImage ? "Đã copy" : "Copy ảnh"}
             </button>
             <button
