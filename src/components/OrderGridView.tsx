@@ -335,15 +335,12 @@ export default function OrderGridView({
                       <span className="font-black text-fluid-xs sm:text-fluid-sm text-slate-900 tabular-nums whitespace-nowrap">
                         {formatCurrency(totalPrice)}
                       </span>
-                      <span className="text-[10px] sm:text-fluid-2xs text-slate-500 font-semibold tabular-nums whitespace-nowrap">
-                        &middot; {formatQuantity(totalQty)} phần
-                      </span>
                     </div>
 
                     {isDelivered ? (
                       <button type="button" onClick={() => onOpenPayment(order)} className={`order-card-delivered-pill inline-flex items-center gap-1 px-2 py-1 rounded-md text-fluid-2xs font-bold shrink-0 ${order.isPaid ? 'bg-emerald-600 text-white' : 'bg-orange-100 text-orange-800 hover:bg-orange-200'}`} title="Mở bill thanh toán">
                         {order.isPaid ? <Check className="w-3 h-3 stroke-[3]" aria-hidden="true" /> : null}
-                        <span>{order.isPaid ? (order.paymentMethod === 'bank_transfer' ? 'Đã CK' : 'Tiền mặt') : 'Bill / QR'}</span>
+                        <span>{order.isPaid ? (order.paymentMethod === 'bank_transfer' ? 'Đã CK' : 'Nhận Tiền') : 'Bill / QR'}</span>
                       </button>
                     ) : (
                       <div className="flex items-center gap-1.5 sm:gap-1 shrink-0">

@@ -162,7 +162,7 @@ export default function PaymentBillModal({
     "vi-VN",
   );
   const paymentLabel =
-    order.paymentMethod === "bank_transfer" ? "Chuyển Khoản" : "Tiền Mặt";
+    order.paymentMethod === "bank_transfer" ? "Chuyển Khoản" : "tiền";
 
   const commitDiscount = () => {
     if (!isAdmin) return;
@@ -562,7 +562,7 @@ export default function PaymentBillModal({
               title={
                 order.isPaid
                   ? "Bấm lại để hoàn tác chưa thu tiền"
-                  : "Xác nhận đã thu tiền mặt"
+                  : "Xác nhận đã thu tiền"
               }
               onClick={() => {
                 onConfirmCash(order.id);
@@ -575,7 +575,7 @@ export default function PaymentBillModal({
               }`}
             >
               <CreditCard className="h-4 w-4" aria-hidden="true" />
-              {order.isPaid ? "Hoàn tác" : "Tiền Mặt"}
+              {order.isPaid ? "Hoàn tác" : "Nhận Tiền"}
             </button>
           </div>
         </footer>

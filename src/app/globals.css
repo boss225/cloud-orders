@@ -186,7 +186,8 @@
 
 @container (inline-size < 215px) {
   .order-card-delivered-pill {
-    display: none;
+    font-size: 0.6rem;
+    padding: 0.1rem 0.2rem;
   }
 }
 

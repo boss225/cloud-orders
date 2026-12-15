@@ -746,7 +746,7 @@ export default function OrderSheetTable({
                     : "";
                   const isOddRow = idx % 2 === 1;
                   const stickyCellBg = isPaid
-                    ? "bg-yellow-20"
+                    ? "bg-orange-100"
                     : isDelivered
                       ? "bg-emerald-50"
                       : isOddRow
@@ -758,7 +758,7 @@ export default function OrderSheetTable({
                       key={order.id}
                       className={`group/row transition-colors ${
                         isPaid
-                          ? "bg-yellow-100/20"
+                          ? "bg-orange-100/70"
                           : isDelivered
                             ? "bg-emerald-50/60"
                             : isOddRow
@@ -861,12 +861,12 @@ export default function OrderSheetTable({
                           <button
                             type="button"
                             onClick={() => setPaymentOrderId(order.id)}
-                            className={`whitespace-nowrap rounded-lg px-2 py-1 text-[10px] font-black transition ${order.isPaid ? "bg-emerald-600 text-white" : "bg-orange-100 text-orange-800 hover:bg-orange-200"}`}
+                            className={`whitespace-nowrap rounded-lg px-1 py-1 text-[10px] font-black transition ${order.isPaid ? "bg-emerald-600 text-white" : "bg-orange-100 text-orange-800 hover:bg-orange-200"}`}
                           >
                             {order.isPaid
                               ? order.paymentMethod === "bank_transfer"
                                 ? "Đã CK"
-                                : "Tiền mặt"
+                                : "Nhận Tiền"
                               : "Bill / QR"}
                           </button>
                         ) : (

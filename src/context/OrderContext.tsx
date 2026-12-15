@@ -330,7 +330,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     persistSheet({ ...dailySheet, orders: newOrders });
   };
 
-  // Xác nhận tại quầy: bấm lần 1 đánh dấu đã thu tiền mặt, bấm lần nữa để hoàn tác.
+  // Xác nhận tại quầy: bấm lần 1 đánh dấu đã thu tiền, bấm lần nữa để hoàn tác.
   const confirmCashPayment = (rowId: string) => {
     if (!dailySheet) return;
     const now = new Date().toISOString();
