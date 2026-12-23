@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cloud-order-v4';
+const CACHE_NAME = 'cloud-order-v5';
 const ASSETS_TO_CACHE = [
   '/manifest.json',
   '/logo.png',
@@ -128,7 +128,8 @@ self.addEventListener('push', (event) => {
           clients.forEach((client) => {
             client.postMessage({ type: 'BANK_PUSH_RECEIVED', payload: data });
           });
-        }),
+        })
+        .catch(() => undefined),
     ]),
   );
 });

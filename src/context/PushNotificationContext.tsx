@@ -50,6 +50,19 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
+function sameApplicationServerKey(
+  existingKey: ArrayBuffer | null | undefined,
+  expectedKey: Uint8Array,
+): boolean {
+  if (!existingKey) return false;
+  const existing = new Uint8Array(existingKey);
+  if (existing.length !== expectedKey.length) return false;
+  for (let i = 0; i < existing.length; i += 1) {
+    if (existing[i] !== expectedKey[i]) return false;
+  }
+  return true;
+}
+
 function detectIosNeedsInstall(): boolean {
   if (typeof window === 'undefined') return false;
   const ua = window.navigator.userAgent || '';
@@ -146,36 +159,76 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
       setPermission(Notification.permission);
     }
 
-    fetch('/api/push/subscribe')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data?.publicKey) setPublicKey(data.publicKey);
-      })
-      .catch(() => undefined);
-
-    if (!supported) return;
-
     let active = true;
-    navigator.serviceWorker
-      .register('/sw.js')
-      .then(() => navigator.serviceWorker.ready)
-      .then((reg) => reg.pushManager.getSubscription())
-      .then((sub) => {
+
+    (async () => {
+      let liveKey = publicKey;
+      try {
+        const res = await fetch('/api/push/subscribe', { cache: 'no-store' });
+        const data = await res.json();
+        if (active && data?.publicKey) {
+          liveKey = data.publicKey;
+          setPublicKey(data.publicKey);
+        }
+      } catch {
+        // Giữ key hiện có từ env client nếu không tải được
+      }
+
+      if (!active || !supported) return;
+
+      try {
+        const reg = await navigator.serviceWorker.register('/sw.js');
+        await reg.update().catch(() => undefined);
+        const readyReg = await navigator.serviceWorker.ready;
+        let sub = await readyReg.pushManager.getSubscription();
+        if (!active) return;
+
+        // Nếu VAPID public key trên server đã đổi, tự huỷ subscription cũ và đăng ký lại
+        if (sub && liveKey) {
+          const expectedKey = urlBase64ToUint8Array(liveKey);
+          if (!sameApplicationServerKey(sub.options?.applicationServerKey, expectedKey)) {
+            const oldEndpoint = sub.endpoint;
+            await sub.unsubscribe().catch(() => undefined);
+            if (isAdmin && user?.phone) {
+              await fetch('/api/push/subscribe', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ userPhone: user.phone, endpoint: oldEndpoint }),
+              }).catch(() => undefined);
+            }
+            sub = null;
+            if (Notification.permission === 'granted') {
+              try {
+                sub = await readyReg.pushManager.subscribe({
+                  userVisibleOnly: true,
+                  applicationServerKey: expectedKey as BufferSource,
+                });
+              } catch {
+                sub = null;
+              }
+            }
+          }
+        }
+
         if (!active) return;
         setIsSubscribed(Boolean(sub));
         if (sub && isAdmin && user?.phone && syncedEndpointRef.current !== sub.endpoint) {
-          syncedEndpointRef.current = sub.endpoint;
-          fetch('/api/push/subscribe', {
+          const res = await fetch('/api/push/subscribe', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               userPhone: user.phone,
               subscription: sub.toJSON(),
             }),
-          }).catch(() => undefined);
+          });
+          if (res.ok) {
+            syncedEndpointRef.current = sub.endpoint;
+          }
         }
-      })
-      .catch(() => undefined);
+      } catch {
+        // Bỏ qua lỗi khởi tạo SW
+      }
+    })();
 
     return () => {
       active = false;
@@ -246,13 +299,25 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
       }
 
       const reg = await navigator.serviceWorker.register('/sw.js');
-      await navigator.serviceWorker.ready;
+      await reg.update().catch(() => undefined);
+      const readyReg = await navigator.serviceWorker.ready;
 
-      let sub = await reg.pushManager.getSubscription();
+      const expectedKey = urlBase64ToUint8Array(publicKey);
+      let sub = await readyReg.pushManager.getSubscription();
+      if (sub && !sameApplicationServerKey(sub.options?.applicationServerKey, expectedKey)) {
+        const oldEndpoint = sub.endpoint;
+        await sub.unsubscribe().catch(() => undefined);
+        await fetch('/api/push/subscribe', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userPhone: user.phone, endpoint: oldEndpoint }),
+        }).catch(() => undefined);
+        sub = null;
+      }
       if (!sub) {
-        sub = await reg.pushManager.subscribe({
+        sub = await readyReg.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
+          applicationServerKey: expectedKey as BufferSource,
         });
       }
 
@@ -317,6 +382,44 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
     }
     setIsBusy(true);
     try {
+      // Đảm bảo subscription hiện tại của thiết bị đã được đồng bộ lên Firestore với đúng key mới nhất
+      if (isSupported && publicKey) {
+        const readyReg = await navigator.serviceWorker.ready;
+        let sub = await readyReg.pushManager.getSubscription();
+        const expectedKey = urlBase64ToUint8Array(publicKey);
+        if (sub && !sameApplicationServerKey(sub.options?.applicationServerKey, expectedKey)) {
+          const oldEndpoint = sub.endpoint;
+          await sub.unsubscribe().catch(() => undefined);
+          await fetch('/api/push/subscribe', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userPhone: user.phone, endpoint: oldEndpoint }),
+          }).catch(() => undefined);
+          sub = await readyReg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: expectedKey as BufferSource,
+          });
+        }
+        if (sub) {
+          const syncRes = await fetch('/api/push/subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userPhone: user.phone,
+              subscription: sub.toJSON(),
+            }),
+          });
+          if (syncRes.ok) {
+            syncedEndpointRef.current = sub.endpoint;
+          } else {
+            const syncErr = await syncRes.json().catch(() => ({}));
+            throw new Error(
+              `Không đồng bộ được thiết bị (${syncErr?.message || syncErr?.error || `HTTP ${syncRes.status}`})`,
+            );
+          }
+        }
+      }
+
       const res = await fetch('/api/push/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -324,14 +427,22 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.ok) {
-        const msg = data?.error || 'Không gửi được thông báo thử.';
+        const msg = data?.message || data?.error || 'Không gửi được thông báo thử.';
         setStatusMessage(msg);
         return { ok: false, message: msg };
       }
-      const msg =
-        data.sent > 0
-          ? `Đã gửi thử tới ${data.sent} thiết bị.`
-          : 'Chưa có thiết bị nào đăng ký nhận thông báo.';
+
+      const firstErr = Array.isArray(data.errors) && data.errors.length > 0 ? data.errors[0] : '';
+      let msg: string;
+      if (data.sent > 0 && data.failed > 0) {
+        msg = `Đã gửi thử tới ${data.sent}/${data.total} thiết bị (${data.failed} lỗi${firstErr ? `: ${firstErr}` : ''}).`;
+      } else if (data.sent > 0) {
+        msg = `Đã gửi thử tới ${data.sent} thiết bị.`;
+      } else if (data.failed > 0) {
+        msg = `Gửi thất bại (${firstErr || 'Push server từ chối'}). Hãy bấm Tắt rồi Bật lại thông báo.`;
+      } else {
+        msg = 'Chưa có thiết bị nào đăng ký trên máy chủ. Hãy bấm Tắt rồi Bật lại thông báo.';
+      }
       setStatusMessage(msg);
       return { ok: data.sent > 0, message: msg };
     } catch (err) {
@@ -341,7 +452,7 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
     } finally {
       setIsBusy(false);
     }
-  }, [isAdmin, user?.phone]);
+  }, [isAdmin, user?.phone, isSupported, publicKey]);
 
   return (
     <PushNotificationContext.Provider

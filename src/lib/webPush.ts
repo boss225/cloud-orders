@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { sendNotification, setVapidDetails } from 'web-push';
+import { sendNotification } from 'web-push';
 import { BankEvent } from '@/lib/bankNotification';
 import {
   deletePushSubscriptionFromFirestore,
@@ -8,7 +8,7 @@ import {
 } from '@/lib/firestoreSync';
 import { PushNotificationPayload } from '@/types';
 
-const DEFAULT_VAPID_SUBJECT = 'mailto:cloud-order@nhamay.local';
+const DEFAULT_VAPID_SUBJECT = 'mailto:admin@cloud-order.app';
 
 export function getVapidPublicKey(): string | null {
   const key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || process.env.VAPID_PUBLIC_KEY || '';
@@ -20,6 +20,28 @@ function getVapidPrivateKey(): string | null {
   return key.trim() || null;
 }
 
+/**
+ * Apple Web Push (web.push.apple.com) từ chối subject dùng domain `.local` hoặc `localhost`
+ * với lỗi `400 BadJwtToken`. Tự động chuyển về domain production hoặc email hợp lệ nếu gặp.
+ */
+export function getVapidSubject(): string {
+  const raw = (process.env.VAPID_SUBJECT || '').trim();
+  const isInvalidForApple =
+    !raw ||
+    /\.local\b/i.test(raw) ||
+    /\blocalhost\b/i.test(raw) ||
+    (!raw.startsWith('mailto:') && !raw.startsWith('https://'));
+
+  if (!isInvalidForApple) return raw;
+
+  const vercelProd = (process.env.VERCEL_PROJECT_PRODUCTION_URL || '').trim();
+  if (vercelProd && !vercelProd.includes('localhost')) {
+    return vercelProd.startsWith('https://') ? vercelProd : `https://${vercelProd}`;
+  }
+
+  return DEFAULT_VAPID_SUBJECT;
+}
+
 export function isWebPushConfigured(): boolean {
   return Boolean(getVapidPublicKey() && getVapidPrivateKey());
 }
@@ -28,13 +50,15 @@ export function subscriptionIdFromEndpoint(endpoint: string): string {
   return createHash('sha256').update(endpoint).digest('hex').slice(0, 32);
 }
 
-function configureVapid(): boolean {
+function getVapidDetails(): { subject: string; publicKey: string; privateKey: string } | null {
   const publicKey = getVapidPublicKey();
   const privateKey = getVapidPrivateKey();
-  if (!publicKey || !privateKey) return false;
-  const subject = (process.env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT).trim();
-  setVapidDetails(subject, publicKey, privateKey);
-  return true;
+  if (!publicKey || !privateKey) return null;
+  return {
+    subject: getVapidSubject(),
+    publicKey,
+    privateKey,
+  };
 }
 
 function formatVnd(amount: number): string {
@@ -45,6 +69,14 @@ function formatCustomerLabel(order?: SettleOrderResult['order']): string | null 
   if (!order) return null;
   const parts = [order.customerName?.trim(), order.roomOrAddress?.trim()].filter(Boolean);
   return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+function getEndpointHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return 'unknown-host';
+  }
 }
 
 export function buildBankTransferPushPayload(
@@ -86,25 +118,37 @@ export function buildBankTransferPushPayload(
   };
 }
 
+export interface SendPushSummary {
+  total: number;
+  sent: number;
+  failed: number;
+  removed: number;
+  errors: string[];
+  skipped?: string;
+}
+
 export async function sendPushNotificationToAll(
   payload: PushNotificationPayload,
-): Promise<{ sent: number; failed: number; removed: number; skipped?: string }> {
-  if (!configureVapid()) {
-    return { sent: 0, failed: 0, removed: 0, skipped: 'vapid_not_configured' };
+): Promise<SendPushSummary> {
+  const vapidDetails = getVapidDetails();
+  if (!vapidDetails) {
+    return { total: 0, sent: 0, failed: 0, removed: 0, errors: [], skipped: 'vapid_not_configured' };
   }
 
   const subscriptions = await fetchPushSubscriptionsFromFirestore();
   if (subscriptions.length === 0) {
-    return { sent: 0, failed: 0, removed: 0, skipped: 'no_subscriptions' };
+    return { total: 0, sent: 0, failed: 0, removed: 0, errors: [], skipped: 'no_subscriptions' };
   }
 
   const body = JSON.stringify(payload);
   let sent = 0;
   let failed = 0;
   let removed = 0;
+  const errors: string[] = [];
 
   await Promise.allSettled(
     subscriptions.map(async (sub) => {
+      const host = getEndpointHost(sub.endpoint);
       try {
         await sendNotification(
           {
@@ -113,24 +157,34 @@ export async function sendPushNotificationToAll(
             expirationTime: sub.expirationTime ?? null,
           },
           body,
-          { TTL: 60 * 60, urgency: 'high' },
+          { TTL: 60 * 60, urgency: 'high', vapidDetails },
         );
         sent += 1;
       } catch (err: unknown) {
         failed += 1;
-        const statusCode =
-          typeof err === 'object' && err !== null && 'statusCode' in err
-            ? Number((err as { statusCode?: unknown }).statusCode)
-            : 0;
+        const errObj =
+          typeof err === 'object' && err !== null
+            ? (err as { statusCode?: unknown; body?: unknown; message?: unknown })
+            : {};
+        const statusCode = Number(errObj.statusCode) || 0;
+        const errBody =
+          typeof errObj.body === 'string' && errObj.body.trim()
+            ? errObj.body.trim().slice(0, 120)
+            : typeof errObj.message === 'string'
+              ? errObj.message.slice(0, 120)
+              : 'unknown_error';
+
+        errors.push(`${host}: ${statusCode ? `HTTP ${statusCode} ` : ''}${errBody}`);
+
         if (statusCode === 404 || statusCode === 410) {
           removed += 1;
           await deletePushSubscriptionFromFirestore(sub.id).catch(() => undefined);
         } else {
-          console.warn('[web-push] Gửi thất bại tới endpoint:', statusCode || (err as Error).message);
+          console.warn(`[web-push] Gửi thất bại tới ${host}:`, statusCode || errBody, errBody);
         }
       }
     }),
   );
 
-  return { sent, failed, removed };
+  return { total: subscriptions.length, sent, failed, removed, errors };
 }
