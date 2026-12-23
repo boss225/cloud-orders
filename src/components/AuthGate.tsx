@@ -6,7 +6,20 @@ import { useAuth } from '@/context/AuthContext';
 
 // Chỉ hiển thị nội dung (và tải dữ liệu từ Firebase) khi đã đăng nhập
 export default function AuthGate({ children }: { children: React.ReactNode }) {
-  const { isLoggedIn, openLoginModal } = useAuth();
+  const { isLoggedIn, isAuthLoading, openLoginModal } = useAuth();
+
+  if (isAuthLoading) {
+    return (
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <div className="inline-block w-8 h-8 border-4 border-orange-500 border-t-transparent rounded-full animate-spin" />
+          <p className="text-slate-500 text-fluid-xs font-semibold">
+            Đang kiểm tra tài khoản...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (isLoggedIn) return <>{children}</>;
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { DailySheet, Dish, OrderRow, MenuSession } from '@/types';
 import {
   pushDailySheetToFirestore,
@@ -43,6 +43,8 @@ interface OrderContextType {
   morningOrders: OrderRow[];
   afternoonOrders: OrderRow[];
   isLoading: boolean;
+  loadError: string | null;
+  retryLoad: () => void;
   activeSalesDays: ActiveSalesDayInfo[];
   allDailySheets: DailySheet[];
   savedDaysCount: number;
@@ -73,14 +75,23 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   const [selectedSession, setSelectedSession] = useState<MenuSession>('morning');
 
   // Sau khi client mount, tự động cập nhật ca theo thời gian thực (từ 13:00 trở đi là ca chiều)
+  // và đọc query ?date=YYYY-MM-DD nếu mở từ push notification (hoặc đồng bộ lại ngày hôm nay nếu HTML bị cache)
   useEffect(() => {
     const h = getCurrentHourVN();
     if (h >= 13) {
       setSelectedSession('afternoon');
     }
+    if (typeof window !== 'undefined') {
+      const dateParam = new URLSearchParams(window.location.search).get('date');
+      if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+        setSelectedDate(dateParam);
+      } else {
+        setSelectedDate(getTodayString());
+      }
+    }
   }, []);
 
-  const { isLoggedIn } = useAuth();
+  const { isLoggedIn, isAuthLoading } = useAuth();
 
   const emptySheet = (date: string): DailySheet => ({
     date,
@@ -92,86 +103,212 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [dishes, setDishes] = useState<Dish[]>([]);
-  const [dailySheet, setDailySheet] = useState<DailySheet | null>(() => emptySheet(getTodayString()));
+  const [dailySheet, setDailySheet] = useState<DailySheet | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [syncVersion, setSyncVersion] = useState(0);
   const [activeSalesDays, setActiveSalesDays] = useState<ActiveSalesDayInfo[]>([]);
   const [allDailySheets, setAllDailySheets] = useState<DailySheet[]>([]);
   const [isFirebaseConfigured, setIsFirebaseConfigured] = useState<boolean>(false);
+
+  const retryCountRef = useRef(0);
+  const retryTimerRef = useRef<number | null>(null);
+  const hasLoadedSheetRef = useRef(false);
+  const hasLoadedDishesRef = useRef(false);
+  const loadErrorRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    loadErrorRef.current = loadError;
+  }, [loadError]);
+
+  const clearScheduledRetry = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
+  const retryLoad = useCallback(() => {
+    clearScheduledRetry();
+    retryCountRef.current = 0;
+    setLoadError(null);
+    setSyncVersion((v) => v + 1);
+  }, [clearScheduledRetry]);
+
+  const scheduleAutoRetry = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (retryTimerRef.current !== null) return;
+    if (retryCountRef.current >= 3) return;
+    const delayMs = 2000 * Math.pow(2, retryCountRef.current);
+    retryCountRef.current += 1;
+    retryTimerRef.current = window.setTimeout(() => {
+      retryTimerRef.current = null;
+      setSyncVersion((v) => v + 1);
+    }, delayMs);
+  }, []);
+
+  useEffect(() => {
+    return () => clearScheduledRetry();
+  }, [clearScheduledRetry]);
 
   useEffect(() => {
     setIsFirebaseConfigured(getFirebaseInstance().isConfigured);
   }, []);
 
+  // Tự động kết nối lại khi mạng khôi phục hoặc quay lại app từ nền (PWA/Safari) nếu dữ liệu bị lỗi hoặc chưa tải xong
+  useEffect(() => {
+    if (typeof window === 'undefined' || isAuthLoading || !isLoggedIn) return;
+
+    const handleRecover = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (loadErrorRef.current || !hasLoadedSheetRef.current || !hasLoadedDishesRef.current) {
+        retryLoad();
+      }
+    };
+
+    window.addEventListener('online', handleRecover);
+    document.addEventListener('visibilitychange', handleRecover);
+    return () => {
+      window.removeEventListener('online', handleRecover);
+      document.removeEventListener('visibilitychange', handleRecover);
+    };
+  }, [isAuthLoading, isLoggedIn, retryLoad]);
+
   // Dữ liệu đã nằm hết trên Firebase (realtime) nên không cần làm mới thủ công
   const refreshSalesDays = useCallback(async () => {}, []);
 
-  // 1. Món ăn + danh sách ngày có đơn: CHỈ tải từ Firebase khi đã đăng nhập
+  // 1. Món ăn + danh sách ngày có đơn: CHỜ kiểm tra tài khoản xong và CHỈ tải từ Firebase khi đã đăng nhập
   useEffect(() => {
+    if (isAuthLoading) return;
+
     if (!isLoggedIn) {
+      clearScheduledRetry();
+      retryCountRef.current = 0;
+      hasLoadedDishesRef.current = false;
       setDishes([]);
       setActiveSalesDays([]);
       setAllDailySheets([]);
+      setLoadError(null);
       return;
     }
 
     let seeded = false;
-    const unsubDishes = subscribeDishes((remote) => {
-      if (remote) {
-        setDishes([...remote].sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0)));
-      } else if (!seeded) {
-        // Lần đầu chưa có món nào trên cloud: tạo danh mục mặc định
-        seeded = true;
-        setDishes(INITIAL_DISHES);
-        pushDishesToFirestore(INITIAL_DISHES).catch((e) => console.warn(e));
+    const unsubDishes = subscribeDishes(
+      (remote, meta) => {
+        hasLoadedDishesRef.current = true;
+        if (hasLoadedSheetRef.current) {
+          setLoadError(null);
+        }
+        if (remote) {
+          setDishes([...remote].sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0)));
+        } else if (!seeded && !meta?.fromCache) {
+          // Lần đầu chưa có món nào trên cloud: tạo danh mục mặc định
+          seeded = true;
+          setDishes(INITIAL_DISHES);
+          pushDishesToFirestore(INITIAL_DISHES).catch((e) => console.warn(e));
+        }
+      },
+      (err) => {
+        setLoadError(err.message || 'Không thể tải danh sách món từ Firebase');
+        scheduleAutoRetry();
       }
-    });
+    );
 
-    const unsubDays = subscribeAllSheets((sheets) => {
-      setAllDailySheets(sheets);
-      const days = sheets
-        .filter((s) => s.orders && s.orders.length > 0)
-        .sort((a, b) => b.date.localeCompare(a.date))
-        .slice(0, 10)
-        .map((s) => ({
-          date: s.date,
-          orderCount: s.orders.length,
-          morningOrderCount: s.orders.filter((o) => (o.session || 'morning') === 'morning').length,
-          afternoonOrderCount: s.orders.filter((o) => o.session === 'afternoon').length,
-          updatedAt: s.updatedAt,
-        }));
-      setActiveSalesDays(days);
-    });
+    const unsubDays = subscribeAllSheets(
+      (sheets) => {
+        setAllDailySheets(sheets);
+        const days = sheets
+          .filter((s) => s.orders && s.orders.length > 0)
+          .sort((a, b) => b.date.localeCompare(a.date))
+          .slice(0, 10)
+          .map((s) => ({
+            date: s.date,
+            orderCount: s.orders.length,
+            morningOrderCount: s.orders.filter((o) => (o.session || 'morning') === 'morning').length,
+            afternoonOrderCount: s.orders.filter((o) => o.session === 'afternoon').length,
+            updatedAt: s.updatedAt,
+          }));
+        setActiveSalesDays(days);
+      },
+      (err) => {
+        console.warn('[OrderContext] Lỗi lắng nghe danh sách ngày:', err);
+        scheduleAutoRetry();
+      }
+    );
 
     return () => {
       unsubDishes();
       unsubDays();
     };
-  }, [isLoggedIn]);
+  }, [isAuthLoading, isLoggedIn, syncVersion, clearScheduledRetry, scheduleAutoRetry]);
 
-  // 2. Sheet của ngày đang chọn: CHỈ tải từ Firebase khi đã đăng nhập
+  // 2. Sheet của ngày đang chọn: CHỜ kiểm tra tài khoản xong và CHỈ tải từ Firebase khi đã đăng nhập
   useEffect(() => {
-    if (!isLoggedIn) {
-      setDailySheet(emptySheet(selectedDate));
-      setIsLoading(false);
+    if (isAuthLoading) {
+      setIsLoading(true);
       return;
     }
 
-    setIsLoading(true);
-    const unsubscribe = subscribeDailySheet(selectedDate, (remote) => {
-      if (remote) {
-        setDailySheet({
-          ...remote,
-          orders: remote.orders.filter((o) => !isSampleOrderId(o.id)),
-        });
-      } else {
-        setDailySheet(emptySheet(selectedDate));
-      }
+    if (!isLoggedIn) {
+      hasLoadedSheetRef.current = false;
+      setDailySheet(null);
       setIsLoading(false);
-    });
+      setLoadError(null);
+      return;
+    }
 
-    return () => unsubscribe();
+    let active = true;
+    let receivedSnapshot = false;
+    hasLoadedSheetRef.current = false;
+    setIsLoading(true);
+    setLoadError(null);
+
+    const unsubscribe = subscribeDailySheet(
+      selectedDate,
+      (remote) => {
+        if (!active) return;
+        receivedSnapshot = true;
+        hasLoadedSheetRef.current = true;
+        retryCountRef.current = 0;
+        clearScheduledRetry();
+        setLoadError(null);
+        if (remote) {
+          setDailySheet({
+            ...remote,
+            orders: remote.orders.filter((o) => !isSampleOrderId(o.id)),
+          });
+        } else {
+          setDailySheet(emptySheet(selectedDate));
+        }
+        setIsLoading(false);
+      },
+      (err) => {
+        if (!active) return;
+        setLoadError(err.message || 'Không thể tải dữ liệu đơn hàng từ Firebase');
+        setIsLoading(false);
+        scheduleAutoRetry();
+      }
+    );
+
+    // Chống treo kết nối ngầm khi mở app (đặc biệt trên Safari/PWA): nếu quá 10s chưa có phản hồi, tự thử lại hoặc báo lỗi
+    const stallTimer = window.setTimeout(() => {
+      if (!active || receivedSnapshot) return;
+      if (retryCountRef.current < 3) {
+        retryCountRef.current += 1;
+        setSyncVersion((v) => v + 1);
+      } else {
+        setLoadError('Kết nối Firebase quá lâu. Vui lòng bấm Tải lại.');
+        setIsLoading(false);
+      }
+    }, 10000);
+
+    return () => {
+      active = false;
+      window.clearTimeout(stallTimer);
+      unsubscribe();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDate, isLoggedIn]);
+  }, [selectedDate, isAuthLoading, isLoggedIn, syncVersion]);
 
   // Dishes cho ca sáng
   const morningDishes = React.useMemo(() => {
@@ -509,6 +646,11 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const effectiveIsLoading =
+    isAuthLoading ||
+    isLoading ||
+    (isLoggedIn && !loadError && dailySheet?.date !== selectedDate);
+
   return (
     <OrderContext.Provider
       value={{
@@ -524,9 +666,11 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         sessionOrders,
         morningOrders,
         afternoonOrders,
-        isLoading,
+        isLoading: effectiveIsLoading,
+        loadError,
+        retryLoad,
         activeSalesDays,
-      allDailySheets,
+        allDailySheets,
         savedDaysCount: activeSalesDays.length,
         isFirebaseConfigured,
         addOrderRow,

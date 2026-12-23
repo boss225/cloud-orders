@@ -21,7 +21,7 @@ import {
 
 export default function Navbar() {
   const pathname = usePathname();
-  const { user, isAdmin, isLoggedIn, openLoginModal, logout } = useAuth();
+  const { user, isAdmin, isLoggedIn, isAuthLoading, openLoginModal, logout } = useAuth();
   const {
     selectedDate,
     setSelectedDate,
@@ -224,7 +224,12 @@ export default function Navbar() {
             </div>
 
             {/* Auth Button */}
-            {isLoggedIn && user ? (
+            {isAuthLoading ? (
+              <div
+                className="w-20 h-7 sm:h-8 rounded-xl bg-slate-100 animate-pulse"
+                aria-hidden="true"
+              />
+            ) : isLoggedIn && user ? (
               <div className="flex items-center gap-1 bg-slate-50 pl-1.5 sm:pl-2 pr-1 py-0.5 sm:py-1 rounded-xl border border-slate-200">
                 {isAdmin ? (
                   <span className="text-fluid-2xs sm:text-[0.6875rem] font-black text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded flex items-center gap-1">

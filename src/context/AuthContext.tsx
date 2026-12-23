@@ -8,6 +8,7 @@ interface AuthContextType {
   user: UserProfile | null;
   isAdmin: boolean;
   isLoggedIn: boolean;
+  isAuthLoading: boolean;
   isLoginModalOpen: boolean;
   openLoginModal: () => void;
   closeLoginModal: () => void;
@@ -19,24 +20,37 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const USER_STORAGE_KEY = 'cloud_order_current_user';
 
+function readStoredAdminUser(): UserProfile | null {
+  try {
+    const stored = localStorage.getItem(USER_STORAGE_KEY);
+    if (!stored) return null;
+    const parsed = JSON.parse(stored);
+    if (parsed?.role === 'admin') {
+      return parsed as UserProfile;
+    }
+    localStorage.removeItem(USER_STORAGE_KEY);
+    return null;
+  } catch (e) {
+    console.error('Error loading stored user', e);
+    return null;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isAuthLoading, setIsAuthLoading] = useState(true);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(USER_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed?.role === 'admin') setUser(parsed);
-        else localStorage.removeItem(USER_STORAGE_KEY);
-      }
-    } catch (e) {
-      console.error('Error loading stored user', e);
-    } finally {
-      setIsLoading(false);
-    }
+    setUser(readStoredAdminUser());
+    setIsAuthLoading(false);
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== USER_STORAGE_KEY) return;
+      setUser(readStoredAdminUser());
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
   // Chỉ admin mới được đăng nhập (số điện thoại + mật khẩu)
@@ -82,6 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         isAdmin: user?.role === 'admin',
         isLoggedIn: !!user,
+        isAuthLoading,
         isLoginModalOpen,
         openLoginModal: () => setIsLoginModalOpen(true),
         closeLoginModal: () => setIsLoginModalOpen(false),

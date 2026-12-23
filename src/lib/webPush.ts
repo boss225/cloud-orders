@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import webpush from 'web-push';
+import { sendNotification, setVapidDetails } from 'web-push';
 import { BankEvent } from '@/lib/bankNotification';
 import {
   deletePushSubscriptionFromFirestore,
@@ -33,7 +33,7 @@ function configureVapid(): boolean {
   const privateKey = getVapidPrivateKey();
   if (!publicKey || !privateKey) return false;
   const subject = (process.env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT).trim();
-  webpush?.setVapidDetails?.(subject, publicKey, privateKey);
+  setVapidDetails(subject, publicKey, privateKey);
   return true;
 }
 
@@ -106,7 +106,7 @@ export async function sendPushNotificationToAll(
   await Promise.allSettled(
     subscriptions.map(async (sub) => {
       try {
-        await webpush.sendNotification(
+        await sendNotification(
           {
             endpoint: sub.endpoint,
             keys: sub.keys,

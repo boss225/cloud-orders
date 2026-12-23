@@ -178,7 +178,7 @@ export default function OrderGridView({
                 <article
                   key={order.id}
                   className={`order-card rounded-xl border shadow-xs transition-colors ${
-                    isDelivered
+                    order.isPaid ? 'bg-orange-50/75 border-orange-300' : isDelivered
                       ? 'bg-emerald-50/75 border-emerald-300'
                       : 'bg-white border-slate-200/95 hover:border-slate-300'
                   }`}

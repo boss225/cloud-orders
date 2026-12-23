@@ -1,6 +1,5 @@
-const CACHE_NAME = 'cloud-order-v3';
+const CACHE_NAME = 'cloud-order-v4';
 const ASSETS_TO_CACHE = [
-  '/',
   '/manifest.json',
   '/logo.png',
   '/icons/icon-192x192.png',
@@ -38,12 +37,33 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  if (isLocalhost()) return;
+
+  let url;
+  try {
+    url = new URL(event.request.url);
+  } catch {
+    return;
+  }
+
+  // Không bao giờ can thiệp request cross-origin (đặc biệt là Firestore Listen/channel streaming)
+  if (url.origin !== self.location.origin) {
+    return;
+  }
+
   if (
-    isLocalhost() ||
-    event.request.url.includes('/_next/') ||
-    event.request.url.includes('/api/') ||
-    event.request.url.includes('webpack')
+    url.pathname.startsWith('/_next/') ||
+    url.pathname.startsWith('/api/') ||
+    url.href.includes('webpack')
   ) {
+    return;
+  }
+
+  // Điều hướng HTML: luôn ưu tiên mạng (network-first) để tránh nạp HTML cũ lệch chunk/ngày
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request).catch(() => caches.match(event.request).then((res) => res || Response.error())),
+    );
     return;
   }
 
@@ -63,7 +83,7 @@ self.addEventListener('fetch', (event) => {
           }
           return networkResponse;
         })
-        .catch(() => cachedResponse);
+        .catch(() => cachedResponse || Response.error());
 
       return cachedResponse || fetchPromise;
     }),

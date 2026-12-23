@@ -163,8 +163,8 @@ export default function PushNotificationButton({ variant = 'navbar' }: Props) {
             ) : (
               <p className="text-slate-600 text-[11px] leading-relaxed">
                 {isSubscribed
-                  ? 'Thiết bị này sẽ nhận thông báo đẩy ngay cả khi đóng app mỗi khi có tiền chuyển khoản QR vào tài khoản.'
-                  : 'Bật để nhận thông báo đẩy ngay trên điện thoại / máy tính khi khách chuyển khoản QR thành công.'}
+                  ? 'Thiết bị này sẽ chỉ nhận thông báo đẩy khi có tiền chuyển khoản vào qua QR Code (KOVQRCO).'
+                  : 'Bật để chỉ nhận thông báo đẩy khi khách chuyển khoản vào qua QR Code (KOVQRCO).'}
               </p>
             )}
 

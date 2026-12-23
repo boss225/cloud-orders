@@ -120,16 +120,28 @@ export async function pushDishesToFirestore(dishes: Dish[]): Promise<void> {
 }
 
 // Lắng nghe realtime danh mục món. Trả về null nếu chưa có dữ liệu trên cloud
-export function subscribeDishes(onData: (dishes: Dish[] | null) => void): () => void {
+export function subscribeDishes(
+  onData: (dishes: Dish[] | null, meta?: { fromCache: boolean }) => void,
+  onError?: (err: Error) => void
+): () => void {
   const { db } = getFirebaseInstance();
-  if (!db) return () => {};
+  if (!db) {
+    onError?.(new Error('Firebase chưa được cấu hình'));
+    return () => {};
+  }
   return onSnapshot(
     doc(db, 'meta', 'dishes'),
     (snap) => {
       const data = snap.data();
-      onData(snap.exists() && Array.isArray(data?.dishes) ? (data!.dishes as Dish[]) : null);
+      onData(
+        snap.exists() && Array.isArray(data?.dishes) ? (data!.dishes as Dish[]) : null,
+        { fromCache: snap.metadata.fromCache }
+      );
     },
-    (err) => console.warn('[Firebase] Lỗi đọc menu:', err)
+    (err) => {
+      console.warn('[Firebase] Lỗi đọc menu:', err);
+      onError?.(err);
+    }
   );
 }
 
@@ -171,21 +183,34 @@ export async function pushDailySheetToFirestore(sheet: DailySheet): Promise<void
 // Lắng nghe realtime sheet 1 ngày. Trả về null nếu ngày đó chưa có dữ liệu
 export function subscribeDailySheet(
   dateStr: string,
-  onData: (sheet: DailySheet | null) => void
+  onData: (sheet: DailySheet | null) => void,
+  onError?: (err: Error) => void
 ): () => void {
   const { db } = getFirebaseInstance();
-  if (!db) return () => {};
+  if (!db) {
+    onError?.(new Error('Firebase chưa được cấu hình'));
+    return () => {};
+  }
   return onSnapshot(
     doc(db, 'daily_sheets', dateStr),
     (snap) => onData(snap.exists() ? normalizeSheet(snap.data(), dateStr) : null),
-    (err) => console.warn(`[Firebase] Lỗi đọc sheet ${dateStr}:`, err)
+    (err) => {
+      console.warn(`[Firebase] Lỗi đọc sheet ${dateStr}:`, err);
+      onError?.(err);
+    }
   );
 }
 
 // Lắng nghe realtime toàn bộ các ngày (dùng để liệt kê các ngày có đơn)
-export function subscribeAllSheets(onData: (sheets: DailySheet[]) => void): () => void {
+export function subscribeAllSheets(
+  onData: (sheets: DailySheet[]) => void,
+  onError?: (err: Error) => void
+): () => void {
   const { db } = getFirebaseInstance();
-  if (!db) return () => {};
+  if (!db) {
+    onError?.(new Error('Firebase chưa được cấu hình'));
+    return () => {};
+  }
   return onSnapshot(
     collection(db, 'daily_sheets'),
     (snap) => {
@@ -195,7 +220,10 @@ export function subscribeAllSheets(onData: (sheets: DailySheet[]) => void): () =
       );
       onData(sheets);
     },
-    (err) => console.warn('[Firebase] Lỗi đọc danh sách ngày:', err)
+    (err) => {
+      console.warn('[Firebase] Lỗi đọc danh sách ngày:', err);
+      onError?.(err);
+    }
   );
 }
 

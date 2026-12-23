@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
-import { getFirestore, Firestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, Firestore } from 'firebase/firestore';
 
 export interface FirebaseConfig {
   apiKey: string;
@@ -32,6 +32,10 @@ let app: FirebaseApp | null = null;
 let db: Firestore | null = null;
 
 export function getFirebaseInstance(): { app: FirebaseApp | null; db: Firestore | null; isConfigured: boolean } {
+  if (app && db) {
+    return { app, db, isConfigured: true };
+  }
+
   const config = getStoredFirebaseConfig();
 
   if (!config || !config.projectId || !config.apiKey) {
@@ -44,7 +48,20 @@ export function getFirebaseInstance(): { app: FirebaseApp | null; db: Firestore 
     } else {
       app = getApp();
     }
-    db = getFirestore(app);
+
+    if (typeof window !== 'undefined') {
+      try {
+        // Tự động fallback sang long-polling nếu WebChannel bị treo/chặn trên Safari, PWA hoặc mạng di động
+        db = initializeFirestore(app, {
+          experimentalAutoDetectLongPolling: true,
+        });
+      } catch {
+        db = getFirestore(app);
+      }
+    } else {
+      db = getFirestore(app);
+    }
+
     return { app, db, isConfigured: true };
   } catch (err) {
     console.warn('Firebase init warning:', err);

@@ -9,7 +9,7 @@ import React, {
   useState,
 } from 'react';
 import { useAuth } from '@/context/AuthContext';
-import { BankEvent } from '@/lib/bankNotification';
+import { BankEvent, isCloudOrderQrPaymentEvent } from '@/lib/bankNotification';
 import { subscribeNewBankEvents } from '@/lib/firestoreSync';
 import { PushNotificationPayload } from '@/types';
 
@@ -97,7 +97,7 @@ function playPaymentChime(): void {
 }
 
 export function PushNotificationProvider({ children }: { children: React.ReactNode }) {
-  const { user, isAdmin, isLoggedIn } = useAuth();
+  const { user, isAdmin, isLoggedIn, isAuthLoading } = useAuth();
   const [isSupported, setIsSupported] = useState(false);
   const [isIosNeedsInstall, setIsIosNeedsInstall] = useState(false);
   const [publicKey, setPublicKey] = useState<string | null>(
@@ -184,7 +184,7 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
 
   // Lắng nghe push message từ Service Worker khi app đang mở
   useEffect(() => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !isLoggedIn) return;
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || isAuthLoading || !isLoggedIn) return;
     const onMessage = (event: MessageEvent) => {
       if (event.data?.type !== 'BANK_PUSH_RECEIVED') return;
       const payload = (event.data.payload || {}) as PushNotificationPayload;
@@ -200,14 +200,14 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [isLoggedIn, pushToast]);
+  }, [isAuthLoading, isLoggedIn, pushToast]);
 
-  // Lắng nghe realtime Firestore cho các giao dịch mới phát sinh sau khi mở app
+  // Lắng nghe realtime Firestore chỉ cho các giao dịch tiền vào QR Cloud Order (KOVQRCO) mới phát sinh sau khi mở app
   useEffect(() => {
-    if (!isLoggedIn) return;
+    if (isAuthLoading || !isLoggedIn) return;
     const mountedAtIso = new Date().toISOString();
     const unsub = subscribeNewBankEvents(mountedAtIso, (evt: BankEvent) => {
-      if (evt.duplicate || evt.direction !== 'in' || !evt.amount) return;
+      if (!isCloudOrderQrPaymentEvent(evt) || !evt.amount) return;
       const amountStr = `${Math.round(evt.amount).toLocaleString('vi-VN')}đ`;
       pushToast({
         id: evt.id,
@@ -219,7 +219,7 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
       });
     });
     return () => unsub();
-  }, [isLoggedIn, pushToast]);
+  }, [isAuthLoading, isLoggedIn, pushToast]);
 
   const subscribe = useCallback(async (): Promise<boolean> => {
     if (!isSupported || !isAdmin || !user?.phone) {

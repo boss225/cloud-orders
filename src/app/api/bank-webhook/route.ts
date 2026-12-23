@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash, randomUUID, timingSafeEqual } from 'crypto';
-import { parseBankNotification, BankEvent } from '@/lib/bankNotification';
+import {
+  parseBankNotification,
+  isCloudOrderQrPaymentEvent,
+  BankEvent,
+} from '@/lib/bankNotification';
 import {
   saveBankEventToFirestore,
   hasRecentBankEventHash,
@@ -98,6 +102,8 @@ async function handleTransaction(evt: BankEvent) {
       `[bank-webhook] ${evt.orderCode}: ${settleResult.settled ? 'đã xác nhận' : settleResult.reason || 'không xác nhận'}`
     );
   }
+
+  if (!isCloudOrderQrPaymentEvent(evt)) return;
 
   try {
     const payload = buildBankTransferPushPayload(evt, settleResult);

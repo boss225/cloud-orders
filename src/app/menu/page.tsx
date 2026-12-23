@@ -44,6 +44,9 @@ export default function MenuManagementPage() {
     selectedDate,
     selectedSession,
     setSelectedSession,
+    isLoading,
+    loadError,
+    retryLoad,
     addOrUpdateDish,
     deleteDish,
     toggleDishInDailyMenu,
@@ -388,7 +391,28 @@ export default function MenuManagementPage() {
 
         {/* Dishes Cards Grid */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3.5">
-          {filteredDishes.length === 0 ? (
+          {isLoading && dishes.length === 0 ? (
+            <div className="col-span-full py-10 sm:py-12 text-center text-slate-400">
+              <div className="inline-block w-7 h-7 border-4 border-orange-500 border-t-transparent rounded-full animate-spin mb-2" />
+              <p className="text-fluid-xs font-bold text-slate-600">
+                Đang tải danh sách món...
+              </p>
+            </div>
+          ) : loadError && dishes.length === 0 ? (
+            <div className="col-span-full py-10 sm:py-12 text-center space-y-2.5">
+              <p className="text-fluid-sm font-bold text-red-700">
+                Không tải được danh sách món từ Firebase
+              </p>
+              <p className="text-fluid-xs text-slate-500">{loadError}</p>
+              <button
+                type="button"
+                onClick={retryLoad}
+                className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-fluid-xs font-bold shadow-sm transition"
+              >
+                Thử tải lại
+              </button>
+            </div>
+          ) : filteredDishes.length === 0 ? (
             <div className="col-span-full py-10 sm:py-12 text-center text-slate-400">
               <p className="text-fluid-sm font-medium">
                 Không tìm thấy món nào phù hợp với &quot;{searchQuery}&quot;

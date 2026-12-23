@@ -211,6 +211,9 @@ export default function OrderSheetTable({
     afternoonOrders,
     selectedSession,
     setSelectedSession,
+    isLoading,
+    loadError,
+    retryLoad,
     quickChangeCell,
     toggleRowDelivered,
     confirmCashPayment,
@@ -353,7 +356,7 @@ export default function OrderSheetTable({
     onScrolledToOrder,
   ]);
 
-  if (!dailySheet) {
+  if (isLoading || (!dailySheet && !loadError)) {
     return (
       <div className="py-12 sm:py-16 text-center text-slate-400 bg-white rounded-2xl border border-slate-200">
         <div className="inline-block w-7 h-7 sm:w-8 sm:h-8 border-4 border-orange-500 border-t-transparent rounded-full animate-spin mb-2"></div>
@@ -363,6 +366,27 @@ export default function OrderSheetTable({
       </div>
     );
   }
+
+  if (!dailySheet && loadError) {
+    return (
+      <div className="py-12 sm:py-16 px-4 text-center bg-white rounded-2xl border border-red-200 space-y-3">
+        <p className="text-fluid-sm font-bold text-red-700">
+          Không tải được dữ liệu từ Firebase
+        </p>
+        <p className="text-fluid-xs text-slate-500">{loadError}</p>
+        <button
+          type="button"
+          onClick={retryLoad}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-fluid-xs font-bold shadow-sm transition"
+        >
+          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Thử tải lại</span>
+        </button>
+      </div>
+    );
+  }
+
+  if (!dailySheet) return null;
 
   // Tính tổng số lượng từng cột cho ca hiện tại
   const columnTotals: Record<string, number> = {};
@@ -384,6 +408,21 @@ export default function OrderSheetTable({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 gap-1.5 sm:gap-2">
+      {loadError && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-red-700 text-fluid-xs shrink-0">
+          <span className="font-semibold truncate">
+            Lỗi đồng bộ Firebase: {loadError}
+          </span>
+          <button
+            type="button"
+            onClick={retryLoad}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold shrink-0 transition"
+          >
+            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+            <span>Tải lại</span>
+          </button>
+        </div>
+      )}
       {/* Top Bar: Session Switcher, View Toggle, Search & Bếp */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 shrink-0">
         {/* Hàng 1 trên mobile: Ca Sáng/Chiều + Nút chuyển Bảng/Lưới */}

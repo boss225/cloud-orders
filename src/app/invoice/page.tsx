@@ -10,6 +10,7 @@ import {
   CloudOff,
   Copy,
   Receipt,
+  RotateCcw,
   Search,
   Trash2,
   X,
@@ -124,9 +125,10 @@ function buildPageItems(current: number, total: number): (number | 'ellipsis')[]
 }
 
 export default function InvoicePage() {
-  const { isLoggedIn } = useAuth();
+  const { isLoggedIn, isAuthLoading } = useAuth();
   const [events, setEvents] = useState<BankEvent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [syncVersion, setSyncVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [copiedApi, setCopiedApi] = useState(false);
   const [status, setStatus] = useState<{ type: 'ok' | 'err' | 'idle'; msg: string }>({
@@ -142,21 +144,35 @@ export default function InvoicePage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const listTopRef = useRef<HTMLDivElement>(null);
+  const statusTypeRef = useRef<'ok' | 'err' | 'idle'>('idle');
+
+  useEffect(() => {
+    statusTypeRef.current = status.type;
+  }, [status.type]);
 
   // Lắng nghe realtime từ Firebase Firestore theo bộ lọc ngày (Hôm nay / Hôm qua: 100, 7 ngày: 400)
   useEffect(() => {
+    if (isAuthLoading) {
+      setIsLoading(true);
+      return;
+    }
+
     if (!isLoggedIn) {
       setEvents([]);
       setIsLoading(false);
       return;
     }
 
+    let active = true;
+    let receivedSnapshot = false;
     setIsLoading(true);
     setStatus({ type: 'idle', msg: 'Đang kết nối Firebase...' });
 
     const rangeQuery = getDateRangeQuery(dateRange);
     const unsubscribe = subscribeBankEvents(
       (remote) => {
+        if (!active) return;
+        receivedSnapshot = true;
         setEvents(remote);
         setIsLoading(false);
         setStatus({
@@ -165,14 +181,42 @@ export default function InvoicePage() {
         });
       },
       (err) => {
+        if (!active) return;
         setIsLoading(false);
         setStatus({ type: 'err', msg: `Lỗi Firebase: ${err.message}` });
       },
       rangeQuery,
     );
 
-    return () => unsubscribe();
-  }, [isLoggedIn, dateRange]);
+    const stallTimer = window.setTimeout(() => {
+      if (!active || receivedSnapshot) return;
+      setIsLoading(false);
+      setStatus({ type: 'err', msg: 'Kết nối Firebase quá lâu' });
+    }, 10000);
+
+    return () => {
+      active = false;
+      window.clearTimeout(stallTimer);
+      unsubscribe();
+    };
+  }, [isAuthLoading, isLoggedIn, dateRange, syncVersion]);
+
+  // Tự động tải lại khi mạng khôi phục hoặc mở lại tab nếu kết nối trước đó bị lỗi
+  useEffect(() => {
+    if (typeof window === 'undefined' || isAuthLoading || !isLoggedIn) return;
+    const handleRecover = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (statusTypeRef.current === 'err') {
+        setSyncVersion((v) => v + 1);
+      }
+    };
+    window.addEventListener('online', handleRecover);
+    document.addEventListener('visibilitychange', handleRecover);
+    return () => {
+      window.removeEventListener('online', handleRecover);
+      document.removeEventListener('visibilitychange', handleRecover);
+    };
+  }, [isAuthLoading, isLoggedIn]);
 
   // Tự huỷ trạng thái xác nhận xoá sau 3.5 giây
   useEffect(() => {
@@ -381,6 +425,18 @@ export default function InvoicePage() {
             )}
             <span className="tabular-nums">{status.msg}</span>
           </span>
+
+          {status.type === 'err' && (
+            <button
+              type="button"
+              onClick={() => setSyncVersion((v) => v + 1)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-fluid-xs font-bold shadow-xs transition"
+              title="Thử kết nối lại Firebase"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Tải lại</span>
+            </button>
+          )}
 
           <button
             type="button"

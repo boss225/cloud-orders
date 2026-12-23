@@ -73,6 +73,21 @@ function parseVnd(input: string): number | null {
 }
 
 const DEFAULT_ORDER_CODE = '\\b(?:KOVQRCO[A-Z0-9]{6,18}|DH\\s?-?\\d{3,})\\b';
+export const CLOUD_ORDER_QR_PREFIX = 'KOVQRCO';
+
+/** Chỉ đúng khi là giao dịch tiền vào mới (không trùng) có mã chuyển khoản QR Cloud Order (KOVQRCO). */
+export function isCloudOrderQrPaymentEvent(
+  evt: Pick<BankEvent, 'duplicate' | 'direction' | 'amount' | 'orderCode' | 'content' | 'raw'>,
+): boolean {
+  if (evt.duplicate || evt.direction !== 'in' || !evt.amount || evt.amount <= 0) {
+    return false;
+  }
+  if (evt.orderCode && evt.orderCode.toUpperCase().startsWith(CLOUD_ORDER_QR_PREFIX)) {
+    return true;
+  }
+  const haystack = `${evt.content || ''} ${evt.raw || ''}`.toUpperCase();
+  return haystack.includes(CLOUD_ORDER_QR_PREFIX);
+}
 
 export function getOrderCodeRegex(): RegExp {
   const configured = typeof process !== 'undefined' && process.env?.BANK_ORDER_CODE_REGEX;
