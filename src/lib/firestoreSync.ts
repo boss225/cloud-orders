@@ -25,7 +25,7 @@ export const BANK_EVENTS_FILTER_LIMITS: Record<BankEventsRangeFilter, number> = 
   '7d': 400,
 };
 
-const MAX_ACTIVE_SALES_DAYS = 10;
+export const MAX_ACTIVE_SALES_DAYS = 60;
 const CLEANED_SALES_DATES_STORAGE_KEY = 'cloud_order_cleaned_sales_dates';
 const BANK_EVENTS_COLLECTION = 'bank_events';
 const PUSH_SUBSCRIPTIONS_COLLECTION = 'push_subscriptions';
@@ -58,7 +58,7 @@ function loadCleanedDatesFromSessionStorage(): Set<string> {
 function persistCleanedDatesToSessionStorage(): void {
   if (typeof window === 'undefined') return;
   try {
-    const recent = Array.from(cleanedSalesDatesInSession).slice(-30);
+    const recent = Array.from(cleanedSalesDatesInSession).slice(-80);
     window.sessionStorage.setItem(CLEANED_SALES_DATES_STORAGE_KEY, JSON.stringify(recent));
   } catch {
     // Bỏ qua lỗi ghi sessionStorage
@@ -171,7 +171,7 @@ export async function pushDailySheetToFirestore(sheet: DailySheet): Promise<void
         await cleanupOldSalesDays();
       } catch (err) {
         unmarkDateCleanedInSession(sheet.date);
-        console.warn('[Firebase] Lỗi dọn dẹp 10 ngày bán:', err);
+        console.warn(`[Firebase] Lỗi dọn dẹp ${MAX_ACTIVE_SALES_DAYS} ngày bán:`, err);
       }
     }
     knownSalesDates?.add(sheet.date);
@@ -235,7 +235,7 @@ export async function deleteDailySheetFromFirestore(dateStr: string): Promise<vo
   unmarkDateCleanedInSession(dateStr);
 }
 
-// Quy tắc giữ tối đa 10 ngày có đơn: xóa ngày cũ nhất nếu vượt quá
+// Quy tắc giữ tối đa 60 ngày có đơn: xóa ngày cũ nhất nếu vượt quá
 async function cleanupOldSalesDays(): Promise<void> {
   if (cleanupInFlight) {
     return cleanupInFlight;

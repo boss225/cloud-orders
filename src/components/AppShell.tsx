@@ -22,36 +22,54 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const isHome = pathname === '/';
+  const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
+  const isAdminOrderPage = pathname === '/admin';
 
   return (
     <AuthProvider>
       <OrderProvider>
         <PushNotificationProvider>
-          <div className={`flex flex-col bg-slate-50 selection:bg-orange-500 selection:text-white ${
-            isHome ? 'app-shell-locked' : 'min-h-dvh'
-          }`}>
-            <Navbar />
+          {isAdminRoute ? (
+            <AuthGate>
+              <div
+                className={`flex flex-col bg-slate-50 selection:bg-orange-500 selection:text-white ${
+                  isAdminOrderPage ? 'app-shell-locked' : 'min-h-dvh'
+                }`}
+              >
+                <Navbar />
 
-            <main className={`flex-1 flex flex-col min-h-0 ${isHome ? 'overflow-hidden pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]' : 'pb-16'}`}>
-              <AuthGate>{children}</AuthGate>
-            </main>
+                <main
+                  className={`flex-1 flex flex-col min-h-0 ${
+                    isAdminOrderPage
+                      ? 'overflow-hidden pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]'
+                      : 'pb-16'
+                  }`}
+                >
+                  {children}
+                </main>
 
-            {/* Chỉ hiển thị footer ở các trang phụ */}
-            {!isHome && (
-              <footer className="py-4 sm:py-6 border-t border-slate-200/80 bg-white text-center text-fluid-xs text-slate-500">
-                <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-                  <p>
-                    <strong>Cloud Order</strong> &bull; Hệ thống Sheet Order món ăn hàng ngày
-                  </p>
-                </div>
-              </footer>
-            )}
+                {/* Chỉ hiển thị footer ở các trang phụ trong Admin */}
+                {!isAdminOrderPage && (
+                  <footer className="py-4 sm:py-6 border-t border-slate-200/80 bg-white text-center text-fluid-xs text-slate-500">
+                    <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
+                      <p>
+                        <strong>Cloud Order</strong> &bull; Hệ thống Sheet Order món ăn hàng ngày
+                      </p>
+                    </div>
+                  </footer>
+                )}
 
-            {/* Global Modals & Payment Toast */}
-            <LoginModal />
-            <BankPaymentToast />
-          </div>
+                <BankPaymentToast />
+              </div>
+            </AuthGate>
+          ) : (
+            <div className="min-h-dvh flex flex-col bg-slate-50 selection:bg-orange-500 selection:text-white">
+              {children}
+            </div>
+          )}
+
+          {/* Global Auth Modal */}
+          <LoginModal />
         </PushNotificationProvider>
       </OrderProvider>
     </AuthProvider>

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ADMIN_PHONES } from '@/lib/mockData';
+import { getAuthenticatedUser } from '@/lib/authServer';
 import {
   deletePushSubscriptionFromFirestore,
   savePushSubscriptionToFirestore,
@@ -12,10 +12,6 @@ import {
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
-
-function isAuthorizedAdmin(userPhone: unknown): userPhone is string {
-  return typeof userPhone === 'string' && ADMIN_PHONES.includes(userPhone.trim());
-}
 
 function isValidHttpsEndpoint(endpoint: unknown): endpoint is string {
   if (typeof endpoint !== 'string' || !endpoint.trim()) return false;
@@ -46,7 +42,8 @@ export async function POST(req: NextRequest) {
       };
     };
 
-    if (!isAuthorizedAdmin(body.userPhone)) {
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser || authUser.role !== 'admin') {
       return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
     }
     if (!isWebPushConfigured()) {
@@ -75,7 +72,7 @@ export async function POST(req: NextRequest) {
         auth: sub.keys.auth,
       },
       expirationTime: typeof sub.expirationTime === 'number' ? sub.expirationTime : null,
-      userPhone: body.userPhone.trim(),
+      userPhone: authUser.phone,
       userAgent: (req.headers.get('user-agent') || '').slice(0, 240),
       createdAt: now,
       updatedAt: now,
@@ -98,7 +95,8 @@ export async function DELETE(req: NextRequest) {
       endpoint?: unknown;
     };
 
-    if (!isAuthorizedAdmin(body.userPhone)) {
+    const authUser = await getAuthenticatedUser(req);
+    if (!authUser || authUser.role !== 'admin') {
       return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 });
     }
     if (!isValidHttpsEndpoint(body.endpoint)) {

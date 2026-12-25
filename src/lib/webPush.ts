@@ -89,18 +89,18 @@ export function buildBankTransferPushPayload(
 
   let title = `Nhận ${amountText} · ${bankLabel}`;
   let body = evt.content || evt.raw.slice(0, 140);
-  let url = '/invoice';
+  let url = '/admin/invoice';
 
   if (settleResult?.settled && settleResult.order) {
     title = `Nhận ${amountText} · Đã gạch nợ`;
     body = customerLabel
       ? `${customerLabel} đã thanh toán QR (${bankLabel})`
       : `Đơn ${evt.orderCode} đã thanh toán QR (${bankLabel})`;
-    url = `/?date=${encodeURIComponent(settleResult.order.date)}`;
+    url = `/admin?date=${encodeURIComponent(settleResult.order.date)}`;
   } else if (settleResult?.reason === 'amount_mismatch' && settleResult.order) {
     title = `Nhận ${amountText} · Lệch số tiền đơn`;
     body = `${customerLabel || evt.orderCode} · Cần ${formatVnd(settleResult.order.expectedAmount)} (${bankLabel})`;
-    url = '/invoice';
+    url = '/admin/invoice';
   } else if (customerLabel) {
     body = `${customerLabel} · ${evt.content || bankLabel}`;
   }

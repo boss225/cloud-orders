@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { DailySheet, Dish, OrderRow, MenuSession } from '@/types';
 import {
+  MAX_ACTIVE_SALES_DAYS,
   pushDailySheetToFirestore,
   pushDishesToFirestore,
   subscribeDishes,
@@ -91,7 +92,8 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const { isLoggedIn, isAuthLoading } = useAuth();
+  const { isLoggedIn, isAdmin, isAuthLoading } = useAuth();
+  const canAccessAdminData = isLoggedIn && isAdmin;
 
   const emptySheet = (date: string): DailySheet => ({
     date,
@@ -157,7 +159,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
 
   // Tự động kết nối lại khi mạng khôi phục hoặc quay lại app từ nền (PWA/Safari) nếu dữ liệu bị lỗi hoặc chưa tải xong
   useEffect(() => {
-    if (typeof window === 'undefined' || isAuthLoading || !isLoggedIn) return;
+    if (typeof window === 'undefined' || isAuthLoading || !canAccessAdminData) return;
 
     const handleRecover = () => {
       if (document.visibilityState === 'hidden') return;
@@ -172,16 +174,16 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('online', handleRecover);
       document.removeEventListener('visibilitychange', handleRecover);
     };
-  }, [isAuthLoading, isLoggedIn, retryLoad]);
+  }, [isAuthLoading, canAccessAdminData, retryLoad]);
 
   // Dữ liệu đã nằm hết trên Firebase (realtime) nên không cần làm mới thủ công
   const refreshSalesDays = useCallback(async () => {}, []);
 
-  // 1. Món ăn + danh sách ngày có đơn: CHỜ kiểm tra tài khoản xong và CHỈ tải từ Firebase khi đã đăng nhập
+  // 1. Món ăn + danh sách ngày có đơn: CHỜ kiểm tra tài khoản xong và CHỈ tải từ Firebase khi đã đăng nhập Admin
   useEffect(() => {
     if (isAuthLoading) return;
 
-    if (!isLoggedIn) {
+    if (!canAccessAdminData) {
       clearScheduledRetry();
       retryCountRef.current = 0;
       hasLoadedDishesRef.current = false;
@@ -220,7 +222,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         const days = sheets
           .filter((s) => s.orders && s.orders.length > 0)
           .sort((a, b) => b.date.localeCompare(a.date))
-          .slice(0, 10)
+          .slice(0, MAX_ACTIVE_SALES_DAYS)
           .map((s) => ({
             date: s.date,
             orderCount: s.orders.length,
@@ -240,16 +242,16 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       unsubDishes();
       unsubDays();
     };
-  }, [isAuthLoading, isLoggedIn, syncVersion, clearScheduledRetry, scheduleAutoRetry]);
+  }, [isAuthLoading, canAccessAdminData, syncVersion, clearScheduledRetry, scheduleAutoRetry]);
 
-  // 2. Sheet của ngày đang chọn: CHỜ kiểm tra tài khoản xong và CHỈ tải từ Firebase khi đã đăng nhập
+  // 2. Sheet của ngày đang chọn: CHỜ kiểm tra tài khoản xong và CHỈ tải từ Firebase khi đã đăng nhập Admin
   useEffect(() => {
     if (isAuthLoading) {
       setIsLoading(true);
       return;
     }
 
-    if (!isLoggedIn) {
+    if (!canAccessAdminData) {
       hasLoadedSheetRef.current = false;
       setDailySheet(null);
       setIsLoading(false);
@@ -308,7 +310,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       unsubscribe();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDate, isAuthLoading, isLoggedIn, syncVersion]);
+  }, [selectedDate, isAuthLoading, canAccessAdminData, syncVersion]);
 
   // Dishes cho ca sáng
   const morningDishes = React.useMemo(() => {
@@ -649,7 +651,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   const effectiveIsLoading =
     isAuthLoading ||
     isLoading ||
-    (isLoggedIn && !loadError && dailySheet?.date !== selectedDate);
+    (canAccessAdminData && !loadError && dailySheet?.date !== selectedDate);
 
   return (
     <OrderContext.Provider

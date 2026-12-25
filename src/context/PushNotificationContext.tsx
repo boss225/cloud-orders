@@ -235,9 +235,9 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
     };
   }, [isAdmin, user?.phone]);
 
-  // Lắng nghe push message từ Service Worker khi app đang mở
+  // Lắng nghe push message từ Service Worker khi app đang mở (chỉ dành cho Admin)
   useEffect(() => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || isAuthLoading || !isLoggedIn) return;
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator) || isAuthLoading || !isLoggedIn || !isAdmin) return;
     const onMessage = (event: MessageEvent) => {
       if (event.data?.type !== 'BANK_PUSH_RECEIVED') return;
       const payload = (event.data.payload || {}) as PushNotificationPayload;
@@ -246,18 +246,18 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
         id: key,
         title: payload.title || 'Nhận tiền chuyển khoản QR',
         body: payload.body || '',
-        url: payload.url || '/invoice',
+        url: payload.url || '/admin/invoice',
         amount: payload.amount ?? null,
         receivedAt: new Date().toISOString(),
       });
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [isAuthLoading, isLoggedIn, pushToast]);
+  }, [isAuthLoading, isLoggedIn, isAdmin, pushToast]);
 
-  // Lắng nghe realtime Firestore chỉ cho các giao dịch tiền vào QR Cloud Order (KOVQRCO) mới phát sinh sau khi mở app
+  // Lắng nghe realtime Firestore chỉ cho các giao dịch tiền vào QR Cloud Order (KOVQRCO) mới phát sinh sau khi mở app (chỉ dành cho Admin)
   useEffect(() => {
-    if (isAuthLoading || !isLoggedIn) return;
+    if (isAuthLoading || !isLoggedIn || !isAdmin) return;
     const mountedAtIso = new Date().toISOString();
     const unsub = subscribeNewBankEvents(mountedAtIso, (evt: BankEvent) => {
       if (!isCloudOrderQrPaymentEvent(evt) || !evt.amount) return;
@@ -266,13 +266,13 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
         id: evt.id,
         title: `Nhận +${amountStr} · ${evt.bank || 'Chuyển khoản QR'}`,
         body: evt.content || evt.raw.slice(0, 120),
-        url: '/invoice',
+        url: '/admin/invoice',
         amount: evt.amount,
         receivedAt: evt.receivedAt,
       });
     });
     return () => unsub();
-  }, [isAuthLoading, isLoggedIn, pushToast]);
+  }, [isAuthLoading, isLoggedIn, isAdmin, pushToast]);
 
   const subscribe = useCallback(async (): Promise<boolean> => {
     if (!isSupported || !isAdmin || !user?.phone) {

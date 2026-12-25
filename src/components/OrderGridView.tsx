@@ -152,7 +152,7 @@ export default function OrderGridView({
                 </p>
                 {activeDishes.length === 0 && (
                   <Link
-                    href="/menu"
+                    href="/admin/menu"
                     className="mt-1 px-3 py-1.5 rounded-xl bg-orange-100 text-orange-800 font-bold text-fluid-xs hover:bg-orange-200 transition"
                   >
                     Chọn món cho Menu {isMorning ? 'Sáng' : 'Chiều'} ngay &rarr;

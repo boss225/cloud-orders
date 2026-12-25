@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useOrder } from "@/context/OrderContext";
 import { getTodayString, formatDateVN } from "@/lib/utils";
+import { MAX_ACTIVE_SALES_DAYS } from "@/lib/firestoreSync";
 import PushNotificationButton from "@/components/PushNotificationButton";
 import {
   Database,
@@ -127,9 +128,9 @@ export default function Navbar() {
 
             <nav className="flex items-center gap-0.5 sm:gap-1 pl-1.5 sm:pl-2 border-l border-slate-200">
               <Link
-                href="/"
+                href="/admin"
                 className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl text-fluid-xs font-bold transition flex items-center gap-1 ${
-                  pathname === "/"
+                  pathname === "/admin"
                     ? "bg-orange-50 text-orange-700"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
@@ -138,9 +139,9 @@ export default function Navbar() {
               </Link>
 
               <Link
-                href="/menu"
+                href="/admin/menu"
                 className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl text-fluid-xs font-bold transition flex items-center gap-1 sm:gap-1.5 ${
-                  pathname === "/menu"
+                  pathname === "/admin/menu"
                     ? "bg-orange-50 text-orange-700"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
@@ -148,9 +149,9 @@ export default function Navbar() {
                 <span>Menu</span>
               </Link>
               <Link
-                href="/invoice"
+                href="/admin/invoice"
                 className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl text-fluid-xs font-bold transition flex items-center gap-1 sm:gap-1.5 ${
-                  pathname === "/invoice"
+                  pathname === "/admin/invoice"
                     ? "bg-orange-50 text-orange-700"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
@@ -202,7 +203,7 @@ export default function Navbar() {
           {/* Right Tools */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PushNotificationButton variant="navbar" />
-            {/* Firebase 10-Days Retention Badge & Quick Date Jumper */}
+            {/* Firebase 60-Days Retention Badge & Quick Date Jumper */}
             <div>
               <button
                 ref={historyButtonRef}
@@ -215,10 +216,10 @@ export default function Navbar() {
                   setIsHistoryOpen(true);
                 }}
                 className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-fluid-xs font-bold transition flex items-center gap-1 sm:gap-1.5 shadow-xs whitespace-nowrap"
-                title="Lưu trên Firebase - Hiển thị tối đa 10 ngày có đơn bán"
+                title={`Lưu trên Firebase - Hiển thị tối đa ${MAX_ACTIVE_SALES_DAYS} ngày có đơn bán`}
               >
                 <Database className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-600" />
-                <span>{savedDaysCount}/10 ngày</span>
+                <span>{savedDaysCount}/{MAX_ACTIVE_SALES_DAYS} ngày</span>
                 <ChevronDown className="w-3 h-3 text-emerald-600" />
               </button>
             </div>
@@ -284,7 +285,7 @@ export default function Navbar() {
                   <Download className="w-3.5 h-3.5" />
                 </button>
                 <span className="text-fluid-2xs bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-full font-bold">
-                  {savedDaysCount}/10
+                  {savedDaysCount}/{MAX_ACTIVE_SALES_DAYS}
                 </span>
               </div>
             </div>
@@ -370,7 +371,7 @@ export default function Navbar() {
             </div>
 
             <div className="pt-2 mt-1 border-t border-slate-100 text-fluid-2xs text-slate-400 px-1 leading-tight">
-              💡 Hệ thống tự động lưu 10 ngày có đơn gần nhất. Ngày thứ 11 sẽ tự
+              💡 Hệ thống tự động lưu {MAX_ACTIVE_SALES_DAYS} ngày có đơn gần nhất. Ngày thứ {MAX_ACTIVE_SALES_DAYS + 1} sẽ tự
               động xóa ngày thứ 1.
             </div>
           </div>,

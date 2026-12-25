@@ -4,6 +4,7 @@ export type PaymentMethod = 'cash' | 'bank_transfer';
 
 export interface UserProfile {
   phone: string;
+  email?: string;
   role: UserRole;
   name?: string;
   loginAt: string;

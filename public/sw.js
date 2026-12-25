@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cloud-order-v5';
+const CACHE_NAME = 'cloud-order-v6';
 const ASSETS_TO_CACHE = [
   '/manifest.json',
   '/logo.png',
@@ -110,7 +110,7 @@ self.addEventListener('push', (event) => {
     renotify: true,
     vibrate: [150, 80, 150],
     data: {
-      url: data.url || '/invoice',
+      url: data.url || '/admin/invoice',
       eventId: data.eventId || null,
       amount: data.amount ?? null,
       orderCode: data.orderCode || null,
@@ -136,7 +136,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = event.notification?.data?.url || '/invoice';
+  const targetUrl = event.notification?.data?.url || '/admin/invoice';
   const fullTarget = new URL(targetUrl, self.location.origin).href;
 
   event.waitUntil(

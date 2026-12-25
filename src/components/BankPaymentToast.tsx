@@ -25,7 +25,7 @@ export default function BankPaymentToast() {
           </div>
 
           <Link
-            href={toast.url || '/invoice'}
+            href={toast.url || '/admin/invoice'}
             onClick={() => dismissToast(toast.id)}
             className="flex-1 min-w-0"
           >

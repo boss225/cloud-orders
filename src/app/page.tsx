@@ -1,97 +1,104 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
-import { useOrder } from '@/context/OrderContext';
-import OrderSheetTable from '@/components/OrderSheetTable';
-import OrderRowModal from '@/components/OrderRowModal';
-import KitchenSummaryModal from '@/components/KitchenSummaryModal';
-import { OrderRow } from '@/types';
-import { Plus, Lock, Sun, Moon } from 'lucide-react';
+import { LogIn, LogOut, ShieldCheck, AlertCircle, X, Loader2 } from 'lucide-react';
 
 export default function HomePage() {
-  const { isLoggedIn, isAdmin, openLoginModal } = useAuth();
-  const { selectedSession } = useOrder();
-  const [isRowModalOpen, setIsRowModalOpen] = useState(false);
-  const [isKitchenSummaryOpen, setIsKitchenSummaryOpen] = useState(false);
-  const [editingRow, setEditingRow] = useState<OrderRow | null>(null);
-  const [pendingScrollOrderId, setPendingScrollOrderId] = useState<string | null>(null);
+  const { user, isLoggedIn, isAdmin, isAuthLoading, openLoginModal, logout } = useAuth();
+  const [unauthorizedMsg, setUnauthorizedMsg] = useState(false);
 
-  const handleOrderCreated = useCallback((order: OrderRow) => {
-    setPendingScrollOrderId(order.id);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('unauthorized') === '1') {
+      setUnauthorizedMsg(true);
+      params.delete('unauthorized');
+      const nextUrl = params.toString()
+        ? `${window.location.pathname}?${params.toString()}`
+        : window.location.pathname;
+      window.history.replaceState({}, '', nextUrl);
+    }
   }, []);
 
-  const handleScrolledToOrder = useCallback(() => {
-    setPendingScrollOrderId(null);
-  }, []);
-
-  const handleEditRow = (row: OrderRow) => {
-    if (!isAdmin) {
-      openLoginModal();
-      return;
+  useEffect(() => {
+    if (!isLoggedIn || isAdmin) {
+      setUnauthorizedMsg(false);
     }
-    setEditingRow(row);
-    setIsRowModalOpen(true);
-  };
-
-  const handleAddNew = () => {
-    if (!isAdmin) {
-      openLoginModal();
-      return;
-    }
-    setEditingRow(null);
-    setIsRowModalOpen(true);
-  };
-
-  const isMorning = selectedSession === 'morning';
+  }, [isLoggedIn, isAdmin]);
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-1.5 sm:px-4 flex-1 flex flex-col min-h-0 pt-1.5 sm:pt-2">
-      {/* Main Order Sheet Table */}
-      <OrderSheetTable
-        onEditRow={handleEditRow}
-        onAddNew={handleAddNew}
-        onOpenKitchenSummary={() => setIsKitchenSummaryOpen(true)}
-        scrollToOrderId={pendingScrollOrderId}
-        onScrolledToOrder={handleScrolledToOrder}
-      />
-
-      {/* Floating Action Button (FAB) at bottom-right for iPad quick order */}
-      <div className="fixed bottom-3 right-3 sm:bottom-4 sm:right-8 z-40">
-        <button
-          onClick={handleAddNew}
-          disabled={!isAdmin}
-          className={`group flex items-center gap-2 px-3 py-3 sm:px-6 sm:py-4 rounded-full font-black text-fluid-sm sm:text-base transition-all ${
-            !isAdmin
-              ? 'bg-slate-300 text-slate-500 cursor-not-allowed opacity-50 shadow-none'
-              : isMorning
-                ? 'bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 active:scale-95 text-white shadow-2xl shadow-orange-500/50 hover:shadow-orange-600/60'
-                : 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 active:scale-95 text-white shadow-2xl shadow-indigo-600/50 hover:shadow-indigo-700/60'
-          }`}
-          title={!isAdmin ? 'Chỉ tài khoản Admin mới có quyền tạo đơn' : `Tạo đơn hàng mới (${isMorning ? 'Sáng' : 'Chiều'})`}
-        >
-          <div className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center">
-            {isAdmin ? <Plus className="w-4 h-4 stroke-[3]" /> : <Lock className="w-3.5 h-3.5" />}
-          </div>
-          <span className="hidden sm:inline tracking-wide">
-            {isAdmin ? (isMorning ? 'Tạo Đơn Sáng' : 'Tạo Đơn Chiều') : 'Chỉ Xem'}
+    <div className="min-h-dvh w-full bg-slate-50 flex flex-col relative">
+      {/* Thanh tài khoản tối giản góc trên phải khi đã đăng nhập */}
+      {!isAuthLoading && isLoggedIn && user && (
+        <div className="absolute top-4 right-4 flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-xs text-fluid-xs">
+          <span className="font-semibold text-slate-700">
+            {user.name || user.phone}
           </span>
-        </button>
+          <span
+            className={`px-1.5 py-0.5 rounded text-fluid-2xs font-bold uppercase ${
+              isAdmin
+                ? 'bg-amber-100 text-amber-800'
+                : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            {user.role}
+          </span>
+          <button
+            type="button"
+            onClick={logout}
+            title="Đăng xuất"
+            className="p-1 text-slate-400 hover:text-red-600 transition"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Nội dung trống, nút ở chính giữa màn hình */}
+      <div className="flex-1 flex flex-col items-center justify-center p-6 gap-4">
+        {isAuthLoading ? (
+          <div className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-white border border-slate-200 text-slate-500 font-semibold text-fluid-sm shadow-xs">
+            <Loader2 className="w-4 h-4 animate-spin text-orange-500" />
+            <span>Đang tải...</span>
+          </div>
+        ) : isLoggedIn ? (
+          <Link
+            href="/admin"
+            className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-2xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 active:scale-[0.98] text-white font-bold text-fluid-base shadow-lg shadow-orange-500/25 transition"
+          >
+            <ShieldCheck className="w-5 h-5" />
+            <span>Trang Admin</span>
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={openLoginModal}
+            className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-2xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 active:scale-[0.98] text-white font-bold text-fluid-base shadow-lg shadow-orange-500/25 transition"
+          >
+            <LogIn className="w-5 h-5" />
+            <span>Đăng nhập</span>
+          </button>
+        )}
+
+        {unauthorizedMsg && (
+          <div className="max-w-sm w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-fluid-xs font-medium shadow-xs">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>Tài khoản của bạn không có quyền Admin để vào trang quản trị.</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUnauthorizedMsg(false)}
+              aria-label="Đóng thông báo"
+              className="p-0.5 text-red-400 hover:text-red-700"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
-
-      {/* Order Row Modal (Add / Edit) */}
-      <OrderRowModal
-        isOpen={isRowModalOpen}
-        onClose={() => setIsRowModalOpen(false)}
-        editingRow={editingRow}
-        onOrderCreated={handleOrderCreated}
-      />
-
-      {/* Kitchen Summary Modal */}
-      <KitchenSummaryModal
-        isOpen={isKitchenSummaryOpen}
-        onClose={() => setIsKitchenSummaryOpen(false)}
-      />
     </div>
   );
 }
