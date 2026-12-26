@@ -3,7 +3,12 @@
 import React from 'react';
 import Link from 'next/link';
 import { Dish, OrderRow } from '@/types';
-import { formatCurrency, formatQuantity, roundQuantity } from '@/lib/utils';
+import {
+  formatCurrency,
+  formatQuantity,
+  roundQuantity,
+  calculateOrderTotal,
+} from '@/lib/utils';
 import {
   Check,
   Edit,
@@ -52,7 +57,6 @@ function getOrderedDishItems(
   const items: OrderedDishItem[] = [];
   const seen = new Set<string>();
   let totalQty = 0;
-  let totalPrice = 0;
 
   // Giữ thứ tự cột theo menu ca hiện tại trước
   activeDishes.forEach((dish) => {
@@ -67,7 +71,6 @@ function getOrderedDishItems(
         qty,
       });
       totalQty = roundQuantity(totalQty + qty);
-      totalPrice += qty * (dish.price || 0);
     }
   });
 
@@ -86,13 +89,14 @@ function getOrderedDishItems(
       qty,
     });
     totalQty = roundQuantity(totalQty + qty);
-    totalPrice += qty * price;
   });
+
+  const { total } = calculateOrderTotal(order, allDishesMap);
 
   return {
     items,
     totalQty,
-    totalPrice: Math.round(totalPrice),
+    totalPrice: total,
   };
 }
 
@@ -178,9 +182,9 @@ export default function OrderGridView({
                 <article
                   key={order.id}
                   className={`order-card rounded-xl border shadow-xs transition-colors ${
-                    order.isPaid ? 'bg-orange-50/75 border-orange-300' : isDelivered
+                    order.isPaid ? 'bg-orange-50/75 border-orange-500' : isDelivered
                       ? 'bg-emerald-50/75 border-emerald-300'
-                      : 'bg-white border-slate-200/95 hover:border-slate-300'
+                      : 'bg-white border-slate-400 hover:border-slate-900'
                   }`}
                 >
                   {/* 1. Header: STT + Địa chỉ / Tên khách + Nút tích Giao gọn */}

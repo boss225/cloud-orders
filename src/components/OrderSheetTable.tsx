@@ -6,6 +6,7 @@ import React, {
   useRef,
   useMemo,
   useCallback,
+  useId,
 } from "react";
 import Link from "next/link";
 import { useOrder } from "@/context/OrderContext";
@@ -19,6 +20,7 @@ import {
   formatQuantity,
   isValidQuantityDraft,
   parseQuantityInput,
+  calculateOrderTotal,
 } from "@/lib/utils";
 import {
   Check,
@@ -34,6 +36,7 @@ import {
   Table2,
   RotateCcw,
   ChevronDown,
+  Info,
 } from "lucide-react";
 
 type ViewMode = "table" | "grid";
@@ -47,6 +50,189 @@ interface Props {
   onOpenKitchenSummary: () => void;
   scrollToOrderId?: string | null;
   onScrolledToOrder?: () => void;
+}
+
+interface ExtraInfoTooltipProps {
+  info: string;
+  label: string;
+}
+
+function ExtraInfoTooltip({ info, label }: ExtraInfoTooltipProps) {
+  const rawId = useId();
+  const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const popoverId = `extra-info-${safeId}`;
+  const anchorName = `--extra-info-${safeId}`;
+
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [isOpen, setIsOpen] = useState(false);
+  const [supportsPopover, setSupportsPopover] = useState(true);
+
+  const positionFallback = useCallback(() => {
+    const triggerEl = triggerRef.current;
+    const popoverEl = popoverRef.current;
+    if (!triggerEl || !popoverEl) return;
+
+    const triggerRect = triggerEl.getBoundingClientRect();
+    const popRect = popoverEl.getBoundingClientRect();
+    const gap = 8;
+    const margin = 12;
+
+    let top = triggerRect.bottom + gap;
+    if (top + popRect.height > window.innerHeight - margin) {
+      top = Math.max(margin, triggerRect.top - popRect.height - gap);
+    }
+
+    const maxLeft = Math.max(margin, window.innerWidth - popRect.width - margin);
+    const left = Math.min(Math.max(margin, triggerRect.left), maxLeft);
+
+    popoverEl.style.position = "fixed";
+    popoverEl.style.inset = "auto";
+    popoverEl.style.margin = "0";
+    popoverEl.style.top = `${Math.round(top)}px`;
+    popoverEl.style.left = `${Math.round(left)}px`;
+  }, []);
+
+  const clearInlinePosition = useCallback(() => {
+    const popoverEl = popoverRef.current;
+    if (!popoverEl) return;
+    popoverEl.style.removeProperty("position");
+    popoverEl.style.removeProperty("inset");
+    popoverEl.style.removeProperty("margin");
+    popoverEl.style.removeProperty("top");
+    popoverEl.style.removeProperty("left");
+  }, []);
+
+  useEffect(() => {
+    const hasNativePopover =
+      typeof HTMLElement !== "undefined" &&
+      Object.hasOwn(HTMLElement.prototype, "popover");
+    setSupportsPopover(hasNativePopover);
+
+    const popoverEl = popoverRef.current;
+    if (!hasNativePopover || !popoverEl) return;
+
+    const handleToggle = (event: Event) => {
+      const toggleEvent = event as Event & { newState?: string };
+      const nextOpen =
+        toggleEvent.newState === "open" ||
+        (toggleEvent.newState === undefined &&
+          popoverEl.matches(":popover-open"));
+      setIsOpen(nextOpen);
+
+      const supportsAnchorPos =
+        typeof CSS !== "undefined" &&
+        typeof CSS.supports === "function" &&
+        CSS.supports("position-area: block-end");
+
+      if (!supportsAnchorPos) {
+        if (nextOpen) {
+          positionFallback();
+        } else {
+          clearInlinePosition();
+        }
+      }
+    };
+
+    popoverEl.addEventListener("toggle", handleToggle);
+    return () => {
+      popoverEl.removeEventListener("toggle", handleToggle);
+    };
+  }, [positionFallback, clearInlinePosition]);
+
+  // Lightweight fallback listeners only when native Popover API is unsupported
+  useEffect(() => {
+    if (supportsPopover || !isOpen) return;
+
+    positionFallback();
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (
+        target &&
+        !triggerRef.current?.contains(target) &&
+        !popoverRef.current?.contains(target)
+      ) {
+        setIsOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      clearInlinePosition();
+    };
+  }, [supportsPopover, isOpen, positionFallback, clearInlinePosition]);
+
+  const nativeTriggerAttrs = supportsPopover
+    ? ({ popovertarget: popoverId } as Record<string, string>)
+    : {};
+  const nativePopoverAttrs = supportsPopover
+    ? ({ popover: "auto" } as Record<string, string>)
+    : {};
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        {...nativeTriggerAttrs}
+        aria-label={`Xem thông tin thêm của ${label}`}
+        aria-expanded={isOpen}
+        aria-controls={popoverId}
+        style={{ anchorName } as React.CSSProperties}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!supportsPopover) {
+            setIsOpen((prev) => !prev);
+          }
+        }}
+        className={`order-touch-target shrink-0 inline-flex items-center justify-center w-4 h-4 sm:w-[1.125rem] sm:h-[1.125rem] rounded-full transition active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+          isOpen
+            ? "bg-sky-600 text-white shadow-xs"
+            : "text-sky-600 hover:bg-sky-100/90 hover:text-sky-700"
+        }`}
+      >
+        <Info className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
+      </button>
+
+      <div
+        ref={popoverRef}
+        id={popoverId}
+        role="tooltip"
+        {...nativePopoverAttrs}
+        data-fallback-open={!supportsPopover && isOpen ? "true" : undefined}
+        style={
+          {
+            positionAnchor: anchorName,
+            ...(supportsPopover ? {} : { zIndex: 60 }),
+          } as React.CSSProperties
+        }
+        onClick={(e) => e.stopPropagation()}
+        className={`extra-info-popover select-text ${
+          !supportsPopover && !isOpen ? "hidden" : ""
+        }`}
+      >
+        <div className="extra-info-popover-content text-left">
+          <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none mb-1">
+            Thông tin thêm
+          </span>
+          <p className="text-fluid-xs font-semibold text-white leading-snug whitespace-pre-wrap break-words">
+            {info}
+          </p>
+        </div>
+      </div>
+    </>
+  );
 }
 
 interface EditableQuantityCellProps {
@@ -669,13 +855,13 @@ export default function OrderSheetTable({
                   STT
                 </th>
 
-                {/* Address First, Customer Name Below */}
+                {/* Address First, Order Total Below */}
                 <th className="sticky left-7 sm:left-10 z-40 py-1.5 sm:py-2.5 px-1 sm:px-2.5 min-w-[82px] sm:min-w-[160px] border-b-2 border-r border-slate-300 bg-slate-100 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)]">
                   <span className="block text-fluid-note font-black uppercase tracking-wider text-slate-800 leading-tight">
                     NƠI NHẬN
                   </span>
                   <span className="text-fluid-2xs text-slate-500 font-normal">
-                    Thông tin thêm
+                    Tổng tiền
                   </span>
                 </th>
 
@@ -781,8 +967,23 @@ export default function OrderSheetTable({
                   const primaryAddress =
                     order.roomOrAddress || order.customerName || "—";
                   const secondaryCustomer = order.roomOrAddress
-                    ? order.customerName
+                    ? (order.customerName || "").trim()
                     : "";
+                  const orderPricing = calculateOrderTotal(order, allDishesMap);
+                  const pricingBreakdown =
+                    orderPricing.shipping > 0 || orderPricing.discount > 0
+                      ? [
+                          `Tiền món: ${formatCurrency(orderPricing.subtotal)}`,
+                          orderPricing.shipping > 0
+                            ? `Ship: +${formatCurrency(orderPricing.shipping)}`
+                            : null,
+                          orderPricing.discount > 0
+                            ? `Giảm giá: -${formatCurrency(orderPricing.discount)}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" • ")
+                      : undefined;
                   const isOddRow = idx % 2 === 1;
                   const stickyCellBg = isPaid
                     ? "bg-orange-100"
@@ -812,19 +1013,28 @@ export default function OrderSheetTable({
                         {idx + 1}
                       </td>
 
-                      {/* Address First, Customer Name Below */}
+                      {/* Address + Extra Info Tooltip Icon, Order Total Below */}
                       <td
                         className={`sticky left-7 sm:left-10 z-20 py-1 sm:py-1.5 px-1 sm:px-2.5 border-b border-r border-slate-300 shadow-[2px_0_4px_-2px_rgba(15,23,42,0.12)] transition-colors ${stickyCellBg}`}
                       >
                         <div className="flex flex-col justify-center">
-                          <span className="font-black text-fluid-address text-slate-900 leading-tight">
-                            {primaryAddress}
-                          </span>
-                          {secondaryCustomer && (
-                            <span className="text-fluid-2xs text-slate-500 font-medium mt-0.5 leading-tight">
-                              {secondaryCustomer}
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span className="font-black text-fluid-address text-slate-900 leading-tight break-words min-w-0">
+                              {primaryAddress}
                             </span>
-                          )}
+                            {secondaryCustomer && (
+                              <ExtraInfoTooltip
+                                info={secondaryCustomer}
+                                label={primaryAddress}
+                              />
+                            )}
+                          </div>
+                          <span
+                            title={pricingBreakdown}
+                            className="text-fluid-2xs font-bold text-slate-400 tabular-nums mt-0.5 leading-tight whitespace-nowrap"
+                          >
+                            {formatCurrency(orderPricing.total)}
+                          </span>
                         </div>
                       </td>
 

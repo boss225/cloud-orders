@@ -1,6 +1,6 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { DailySheet, Dish, MenuSession } from "@/types";
+import { DailySheet, Dish, MenuSession, OrderRow } from "@/types";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -162,6 +162,24 @@ export function generateKitchenSummary(
   }
 
   return text;
+}
+
+export function calculateOrderTotal(
+  order: Pick<OrderRow, "items" | "discountAmount" | "shippingAmount">,
+  dishesMap: Map<string, Dish>
+): { subtotal: number; shipping: number; discount: number; total: number } {
+  const subtotal = Math.round(
+    Object.entries(order.items || {}).reduce((sum, [dishId, rawQty]) => {
+      const qty = roundQuantity(Number(rawQty));
+      if (qty <= 0) return sum;
+      const price = dishesMap.get(dishId)?.price || 0;
+      return sum + qty * price;
+    }, 0)
+  );
+  const shipping = Math.max(0, Math.round(order.shippingAmount || 0));
+  const discount = Math.max(0, Math.round(order.discountAmount || 0));
+  const total = Math.max(0, subtotal + shipping - discount);
+  return { subtotal, shipping, discount, total };
 }
 
 // Đơn mẫu cũ có id dạng row-1..row-99 (đơn thật có dạng row-<timestamp>-xxxx)

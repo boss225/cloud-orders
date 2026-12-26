@@ -275,3 +275,117 @@
     display: none;
   }
 }
+
+/* Extra info toggletip: Native Popover API + CSS Anchor Positioning */
+.extra-info-popover {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  max-width: min(17rem, calc(100vw - 1.5rem));
+  color: #f8fafc;
+}
+
+@supports not selector(:popover-open) {
+  .extra-info-popover:not(.\:popover-open):not([data-fallback-open="true"]) {
+    display: none;
+  }
+}
+
+.extra-info-popover-content {
+  position: relative;
+  border-radius: 0.75rem;
+  background-color: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgb(51 65 85 / 0.9);
+  padding: 0.5rem 0.6875rem;
+  box-shadow: 0 12px 28px -6px rgb(15 23 42 / 0.35), 0 4px 10px -4px rgb(15 23 42 / 0.25);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+@starting-style {
+  .extra-info-popover:popover-open .extra-info-popover-content {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .extra-info-popover-content {
+    transition: none;
+  }
+}
+
+@supports (position-area: block-end) {
+  .extra-info-popover {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+
+  .extra-info-popover-content {
+    margin-block-start: 0.45rem;
+  }
+
+  @supports (container-type: anchored) {
+    .extra-info-popover {
+      container-type: anchored;
+    }
+
+    .extra-info-popover-content::before {
+      content: "";
+      position: absolute;
+      inset-block-start: -0.25rem;
+      inset-inline-start: 0.5rem;
+      width: 0.5rem;
+      height: 0.5rem;
+      background-color: #0f172a;
+      border-inline-start: 1px solid rgb(51 65 85 / 0.9);
+      border-block-start: 1px solid rgb(51 65 85 / 0.9);
+      transform: rotate(45deg);
+    }
+
+    @container anchored(fallback: flip-inline) {
+      .extra-info-popover-content::before {
+        inset-inline-start: auto;
+        inset-inline-end: 0.5rem;
+      }
+    }
+
+    @container anchored(fallback: flip-block) {
+      .extra-info-popover-content {
+        margin-block-start: 0;
+        margin-block-end: 0.45rem;
+      }
+
+      .extra-info-popover-content::before {
+        inset-block-start: auto;
+        inset-block-end: -0.25rem;
+        border-inline-start: 0;
+        border-block-start: 0;
+        border-inline-end: 1px solid rgb(51 65 85 / 0.9);
+        border-block-end: 1px solid rgb(51 65 85 / 0.9);
+      }
+    }
+
+    @container anchored(fallback: flip-block flip-inline) {
+      .extra-info-popover-content {
+        margin-block-start: 0;
+        margin-block-end: 0.45rem;
+      }
+
+      .extra-info-popover-content::before {
+        inset-block-start: auto;
+        inset-block-end: -0.25rem;
+        inset-inline-start: auto;
+        inset-inline-end: 0.5rem;
+        border-inline-start: 0;
+        border-block-start: 0;
+        border-inline-end: 1px solid rgb(51 65 85 / 0.9);
+        border-block-end: 1px solid rgb(51 65 85 / 0.9);
+      }
+    }
+  }
+}
