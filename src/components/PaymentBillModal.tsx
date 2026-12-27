@@ -356,14 +356,18 @@ export default function PaymentBillModal({
                 </div>
               </div>
 
-              <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-orange-100 bg-orange-50 px-3.5 py-2.5 text-xs">
-                <span className="shrink-0 font-bold uppercase tracking-wide text-orange-700">
+              <div className="relative mt-3 rounded-xl border border-orange-200/80 bg-orange-50 px-3 pt-2 pb-2 text-xs">
+                <span className="absolute -top-2 left-2.5 rounded-md border border-orange-200/80 bg-white px-1.5 py-0.5 text-[10px] font-bold uppercase leading-none tracking-wide text-orange-700">
                   Nơi nhận
                 </span>
-                <span className="text-right font-bold text-slate-900">
+                <p className="font-bold leading-snug text-slate-900 break-words text-right">
                   {order.roomOrAddress || "—"}
-                  {order.customerName ? ` · ${order.customerName}` : ""}
-                </span>
+                </p>
+                {order.customerName?.trim() && (
+                  <p className="text-[9px] font-medium leading-snug text-slate-500 break-words text-right">
+                    {order.customerName.trim()}
+                  </p>
+                )}
               </div>
 
               <table className="mt-4 w-full border-separate border-spacing-0 text-xs">

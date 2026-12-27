@@ -223,7 +223,7 @@ function ExtraInfoTooltip({ info, label }: ExtraInfoTooltipProps) {
         }`}
       >
         <div className="extra-info-popover-content text-left">
-          <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none mb-1">
+          <span className="block text-[8px] font-bold uppercase tracking-wider text-slate-500 leading-none mb-1">
             Thông tin thêm
           </span>
           <p className="text-fluid-xs font-semibold text-white leading-snug whitespace-pre-wrap break-words">

@@ -5,11 +5,11 @@ import { useOrder } from '@/context/OrderContext';
 import {
   formatDateVN,
   formatCurrency,
-  generateKitchenSummary,
   roundQuantity,
   formatQuantity,
+  calculateOrderTotal,
 } from '@/lib/utils';
-import { ChefHat, Copy, Check, X, Printer, Sparkles, Sun, Moon, CalendarRange } from 'lucide-react';
+import { ChefHat, X, Sparkles, Sun, Moon, CalendarRange } from 'lucide-react';
 import { MenuSession } from '@/types';
 
 interface Props {
@@ -20,7 +20,6 @@ interface Props {
 export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
   const { dailySheet, dishes, selectedSession } = useOrder();
   const [activeTab, setActiveTab] = useState<MenuSession | 'all'>(selectedSession || 'all');
-  const [copied, setCopied] = useState(false);
 
   if (!isOpen || !dailySheet) return null;
 
@@ -48,6 +47,8 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
 
   let totalItemsCount = 0;
   let estimatedTotalRevenue = 0;
+  let totalShipping = 0;
+  let totalDiscount = 0;
   const extraNotes: Array<{ customer: string; note: string; session?: MenuSession }> = [];
 
   relevantOrders.forEach(order => {
@@ -56,12 +57,13 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
       if (cleanQty > 0) {
         dishTotals[dishId] = roundQuantity((dishTotals[dishId] || 0) + cleanQty);
         totalItemsCount = roundQuantity(totalItemsCount + cleanQty);
-        const d = dishMap.get(dishId);
-        if (d) {
-          estimatedTotalRevenue += cleanQty * (d.price || 0);
-        }
       }
     });
+
+    const { total, shipping, discount } = calculateOrderTotal(order, dishMap);
+    estimatedTotalRevenue += total;
+    totalShipping += shipping;
+    totalDiscount += discount;
 
     if (order.extraNote && order.extraNote.trim()) {
       extraNotes.push({
@@ -72,17 +74,6 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
     }
   });
 
-  const handleCopy = () => {
-    const text = generateKitchenSummary(dailySheet, dishes, activeTab);
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handlePrint = () => {
-    window.print();
-  };
-
   const tabTitle = activeTab === 'morning' 
     ? 'Ca Sáng' 
     : activeTab === 'afternoon' 
@@ -90,7 +81,10 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
       : 'Cả Ngày';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn"
+      onClick={onClose}
+    >
       <div 
         className="relative w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90dvh]"
         onClick={(e) => e.stopPropagation()}
@@ -168,7 +162,7 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
         <div className="p-3.5 sm:p-6 overflow-y-auto space-y-3.5 sm:space-y-5 text-fluid-sm">
           {/* Quick Stats Grid */}
           <div className="grid grid-cols-3 gap-2 sm:gap-3">
-            <div className={`p-2 sm:p-3 rounded-xl border text-center ${
+            <div className={`p-2 rounded-xl border text-center ${
               activeTab === 'afternoon'
                 ? 'bg-indigo-50 border-indigo-200'
                 : 'bg-amber-50 border-amber-200'
@@ -185,15 +179,15 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
               </span>
             </div>
 
-            <div className="p-2 sm:p-3 bg-orange-50 rounded-xl border border-orange-200 text-center">
+            <div className="p-2 bg-orange-50 rounded-xl border border-orange-200 text-center">
               <span className="block text-fluid-2xs sm:text-xs text-orange-700 font-medium">Số đơn khách</span>
               <span className="text-fluid-2xl font-black text-orange-900">{relevantOrders.length}</span>
             </div>
 
-            <div className="p-2 sm:p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-center">
+            <div className="p-2 bg-emerald-50 rounded-xl border border-emerald-200 text-center">
               <span className="block text-fluid-2xs sm:text-xs text-emerald-700 font-medium">Tạm tính tiền</span>
-              <span className="text-fluid-base sm:text-lg font-black text-emerald-900 truncate block">
-                {formatCurrency(Math.round(estimatedTotalRevenue))}
+              <span className="text-fluid-base sm:text-lg font-black text-emerald-900 tabular-nums truncate block">
+                {formatCurrency(estimatedTotalRevenue)}
               </span>
             </div>
           </div>
@@ -266,29 +260,6 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
               </ul>
             </div>
           )}
-        </div>
-
-        {/* Footer Actions */}
-        <div className="p-3 sm:p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 sm:gap-3">
-          <button
-            onClick={handlePrint}
-            className="px-3 py-1.5 sm:px-4 sm:py-2 text-fluid-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl transition flex items-center gap-1.5"
-          >
-            <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            <span>In Bếp ({tabTitle})</span>
-          </button>
-
-          <button
-            onClick={handleCopy}
-            className={`px-3.5 py-2 sm:px-5 sm:py-2.5 text-fluid-xs font-bold text-white rounded-xl shadow transition flex items-center gap-1.5 sm:gap-2 ${
-              activeTab === 'afternoon'
-                ? 'bg-indigo-600 hover:bg-indigo-700'
-                : 'bg-orange-600 hover:bg-orange-700'
-            }`}
-          >
-            {copied ? <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Copy className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
-            <span>{copied ? 'Đã sao chép vào bộ nhớ tạm!' : `Copy danh sách ${tabTitle}`}</span>
-          </button>
         </div>
       </div>
     </div>
