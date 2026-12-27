@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Plus, Trash2, Edit2, Check, Tag } from 'lucide-react';
 import { ExpenseCategoryItem } from '@/types';
 import { EXPENSE_COLOR_PALETTE } from '@/lib/ledgerSync';
+import { removeVietnameseTones } from './financeHelpers';
 
 interface Props {
   isOpen: boolean;
@@ -22,13 +23,16 @@ export default function ExpenseCategoryManagerModal({
   const [color, setColor] = useState<string>(EXPENSE_COLOR_PALETTE[0]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setEditingId(null);
     setName('');
+    setErrorMsg(null);
     setColor(EXPENSE_COLOR_PALETTE[categories.length % EXPENSE_COLOR_PALETTE.length]);
-  }, [isOpen, categories.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -46,6 +50,16 @@ export default function ExpenseCategoryManagerModal({
     const trimmed = name.trim();
     if (!trimmed) return;
 
+    const norm = removeVietnameseTones(trimmed);
+    const duplicate = categories.find(
+      (c) => c.id !== editingId && removeVietnameseTones(c.name) === norm
+    );
+    if (duplicate) {
+      setErrorMsg(`Danh mục "${duplicate.name}" đã tồn tại`);
+      return;
+    }
+
+    setErrorMsg(null);
     setIsSaving(true);
     try {
       const now = new Date().toISOString();
@@ -150,6 +164,11 @@ export default function ExpenseCategoryManagerModal({
             <div className="text-fluid-xs font-bold text-slate-700">
               {editingId ? 'Chỉnh sửa danh mục' : 'Thêm danh mục mới'}
             </div>
+            {errorMsg && (
+              <div className="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-fluid-2xs font-semibold">
+                {errorMsg}
+              </div>
+            )}
             <div className="flex gap-2">
               <input
                 type="text"

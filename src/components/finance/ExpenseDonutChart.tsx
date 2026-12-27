@@ -20,7 +20,7 @@ interface Props {
   onSelectCategory?: (categoryId: string | null) => void;
 }
 
-export default function ExpenseDonutChart({
+export default React.memo(function ExpenseDonutChart({
   slices,
   totalAmount,
   hideAmounts = false,
@@ -156,4 +156,4 @@ export default function ExpenseDonutChart({
       </div>
     </div>
   );
-}
+});

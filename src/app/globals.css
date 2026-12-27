@@ -432,3 +432,139 @@
     }
   }
 }
+
+/* Navbar desktop history popover: Native Popover API + CSS Anchor Positioning */
+.nav-history-popover {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  color: inherit;
+}
+
+@supports not selector(:popover-open) {
+  .nav-history-popover:not(.\:popover-open):not([data-fallback-open="true"]) {
+    display: none;
+  }
+}
+
+.nav-history-popover-panel {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+@starting-style {
+  .nav-history-popover:popover-open .nav-history-popover-panel {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-history-popover-panel {
+    transition: none;
+  }
+}
+
+@supports (position-area: block-end) {
+  .nav-history-popover {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  }
+
+  .nav-history-popover-panel {
+    margin-block-start: 0.5rem;
+  }
+}
+
+/* Mobile Navigation Drawer: Modal <dialog> + CSS Scroll Snap + Scroll-driven backdrop */
+.nav-drawer {
+  --drawer-width: min(21rem, 84dvw, calc(100dvw - 24px));
+  --drawer-backdrop: 0;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+
+.nav-drawer::backdrop {
+  background: rgb(15 23 42);
+  opacity: calc(var(--drawer-backdrop) * 0.48);
+}
+
+.nav-drawer-scroller {
+  position: relative;
+  display: grid;
+  grid-template-columns: 100% var(--drawer-width);
+  overflow-x: scroll;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+}
+
+.nav-drawer-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nav-drawer-scroller {
+    scroll-behavior: smooth;
+  }
+}
+
+.nav-drawer-scroller::before {
+  content: "";
+  scroll-snap-align: start;
+  scroll-initial-target: nearest;
+}
+
+.nav-drawer-sheet {
+  display: flex;
+  flex-direction: column;
+  height: 100svh;
+  background: #ffffff;
+  color: #0f172a;
+  overflow-y: auto;
+  scroll-snap-align: end;
+  scrollbar-width: none;
+  box-shadow: -12px 0 32px -8px rgb(15 23 42 / 0.22);
+}
+
+.nav-drawer-sheet::-webkit-scrollbar {
+  display: none;
+}
+
+@supports (animation-timeline: scroll()) {
+  .nav-drawer {
+    timeline-scope: --nav-drawer-fade;
+    animation: fade-nav-drawer-backdrop linear both;
+    animation-timeline: --nav-drawer-fade;
+  }
+
+  .nav-drawer-scroller {
+    scroll-timeline: --nav-drawer-fade x;
+  }
+
+  @property --drawer-backdrop {
+    syntax: "<number>";
+    inherits: true;
+    initial-value: 0;
+  }
+
+  @keyframes fade-nav-drawer-backdrop {
+    0% {
+      --drawer-backdrop: 0;
+    }
+    100% {
+      --drawer-backdrop: 1;
+    }
+  }
+}

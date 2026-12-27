@@ -1031,7 +1031,7 @@ export default function OrderSheetTable({
                           </div>
                           <span
                             title={pricingBreakdown}
-                            className="text-fluid-2xs font-bold text-slate-400 tabular-nums mt-0.5 leading-tight whitespace-nowrap"
+                            className="text-[10px] font-bold text-slate-400 tabular-nums mt-0.5 leading-tight whitespace-nowrap"
                           >
                             {formatCurrency(orderPricing.total)}
                           </span>

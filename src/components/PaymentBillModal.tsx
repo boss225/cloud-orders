@@ -7,8 +7,8 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
-  Download,
   ReceiptText,
+  Share2,
   X,
 } from "lucide-react";
 import { Dish, OrderRow } from "@/types";
@@ -46,6 +46,7 @@ export default function PaymentBillModal({
   const [qrLoadError, setQrLoadError] = useState(false);
   const [qrRetryKey, setQrRetryKey] = useState(0);
   const [copiedImage, setCopiedImage] = useState(false);
+  const [sharedImage, setSharedImage] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const dishMap = useMemo(
     () => new Map(dishes.map((dish) => [dish.id, dish])),
@@ -99,17 +100,23 @@ export default function PaymentBillModal({
 
   useEffect(() => {
     if (!order) return;
-    if (discount === debouncedDiscount) return;
-    const timer = window.setTimeout(() => {
-      setDebouncedDiscount(discount);
-    }, 450);
-    if (shipping === debouncedShipping) return;
-    const timer2 = window.setTimeout(() => {
-      setDebouncedShipping(shipping);
-    }, 450);
+    const timers: number[] = [];
+    if (discount !== debouncedDiscount) {
+      timers.push(
+        window.setTimeout(() => {
+          setDebouncedDiscount(discount);
+        }, 450)
+      );
+    }
+    if (shipping !== debouncedShipping) {
+      timers.push(
+        window.setTimeout(() => {
+          setDebouncedShipping(shipping);
+        }, 450)
+      );
+    }
     return () => {
-      window.clearTimeout(timer);
-      window.clearTimeout(timer2);
+      timers.forEach((id) => window.clearTimeout(id));
     };
   }, [order, discount, debouncedDiscount, shipping, debouncedShipping]);
 
@@ -258,9 +265,49 @@ export default function PaymentBillModal({
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const downloadBill = async () => {
+  const shareBill = async () => {
     const blob = await createBillBlob();
     if (!blob) return;
+
+    const fileName = `hoa-don-${invoiceNo}.png`;
+    const file = new File([blob], fileName, { type: "image/png" });
+
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function"
+    ) {
+      const shareDataWithTitle: ShareData = {
+        files: [file],
+        title: `Hóa đơn ${invoiceNo}`,
+      };
+      const shareDataFileOnly: ShareData = { files: [file] };
+
+      const canShareWithTitle =
+        typeof navigator.canShare === "function"
+          ? navigator.canShare(shareDataWithTitle)
+          : true;
+      const canShareFileOnly =
+        typeof navigator.canShare === "function"
+          ? navigator.canShare(shareDataFileOnly)
+          : true;
+
+      if (canShareWithTitle || canShareFileOnly) {
+        try {
+          await navigator.share(
+            canShareWithTitle ? shareDataWithTitle : shareDataFileOnly,
+          );
+          setSharedImage(true);
+          window.setTimeout(() => setSharedImage(false), 1500);
+          return;
+        } catch (err) {
+          if ((err as DOMException)?.name === "AbortError") {
+            return;
+          }
+          // Fall back to saving the PNG if Web Share fails
+        }
+      }
+    }
+
     saveBlobAsFile(blob);
   };
   const copyBillImage = async () => {
@@ -556,12 +603,16 @@ export default function PaymentBillModal({
             </button>
             <button
               type="button"
-              onClick={downloadBill}
+              onClick={shareBill}
               disabled={isExporting}
               className="flex items-center justify-center gap-1 rounded-xl border border-slate-300 px-2 py-2.5 text-xs font-black text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             >
-              <Download className="h-4 w-4" />
-              Tải ảnh
+              {sharedImage ? (
+                <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+              ) : (
+                <Share2 className="h-4 w-4" aria-hidden="true" />
+              )}
+              {sharedImage ? "Đã chia sẻ" : "Chia sẻ"}
             </button>
             <button
               type="button"

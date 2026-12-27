@@ -122,6 +122,19 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   const hasLoadedSheetRef = useRef(false);
   const hasLoadedDishesRef = useRef(false);
   const loadErrorRef = useRef<string | null>(null);
+  const latestSheetsByDateRef = useRef<Map<string, DailySheet>>(new Map());
+  const sheetWriteQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+
+  useEffect(() => {
+    const map = new Map<string, DailySheet>();
+    for (const s of allDailySheets) {
+      map.set(s.date, s);
+    }
+    if (dailySheet) {
+      map.set(dailySheet.date, dailySheet);
+    }
+    latestSheetsByDateRef.current = map;
+  }, [allDailySheets, dailySheet]);
 
   useEffect(() => {
     loadErrorRef.current = loadError;
@@ -528,56 +541,68 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     persistSheet({ ...dailySheet, orders: newOrders });
   };
 
-  // Cập nhật một đơn hàng ở bất kỳ ngày nào trong 60 ngày (dùng cho trang Công nợ / Thu chi)
+  // Cập nhật một đơn hàng ở bất kỳ ngày nào trong 60 ngày (tuần tự theo từng ngày + optimistic update chống mất click nhanh)
   const updateOrderInSheet = useCallback(
     async (dateStr: string, rowId: string, updates: Partial<OrderRow>) => {
-      const targetSheet =
-        dailySheet && dailySheet.date === dateStr
-          ? dailySheet
-          : allDailySheets.find((s) => s.date === dateStr);
-      if (!targetSheet) return;
+      const prevTask = sheetWriteQueueRef.current.get(dateStr) || Promise.resolve();
+      const nextTask = prevTask
+        .catch(() => {})
+        .then(async () => {
+          const targetSheet = latestSheetsByDateRef.current.get(dateStr);
+          if (!targetSheet) return;
 
-      const now = new Date().toISOString();
-      const dishMap = new Map(dishes.map((d) => [d.id, d]));
-      const newOrders = targetSheet.orders.map((row) => {
-        if (row.id !== rowId) return row;
-        if (updates.items) {
-          const cleanItems = normalizeOrderItems(updates.items);
-          return {
-            ...row,
-            ...updates,
-            items: cleanItems,
-            unitPrices: buildOrderUnitPrices(cleanItems, dishMap, updates.unitPrices ?? row.unitPrices),
+          const now = new Date().toISOString();
+          const dishMap = new Map(dishes.map((d) => [d.id, d]));
+          const newOrders = targetSheet.orders.map((row) => {
+            if (row.id !== rowId) return row;
+            if (updates.items) {
+              const cleanItems = normalizeOrderItems(updates.items);
+              return {
+                ...row,
+                ...updates,
+                items: cleanItems,
+                unitPrices: buildOrderUnitPrices(
+                  cleanItems,
+                  dishMap,
+                  updates.unitPrices ?? row.unitPrices
+                ),
+                updatedAt: now,
+              };
+            }
+            return { ...row, ...updates, updatedAt: now };
+          });
+
+          const updatedSheet: DailySheet = {
+            ...targetSheet,
+            dishIds: targetSheet.dishIds || targetSheet.morningDishIds || [],
+            morningDishIds: targetSheet.morningDishIds ?? targetSheet.dishIds ?? [],
+            afternoonDishIds: targetSheet.afternoonDishIds ?? targetSheet.dishIds ?? [],
+            orders: newOrders,
             updatedAt: now,
           };
-        }
-        return { ...row, ...updates, updatedAt: now };
-      });
 
-      const updatedSheet: DailySheet = {
-        ...targetSheet,
-        dishIds: targetSheet.dishIds || targetSheet.morningDishIds || [],
-        morningDishIds: targetSheet.morningDishIds ?? targetSheet.dishIds ?? [],
-        afternoonDishIds: targetSheet.afternoonDishIds ?? targetSheet.dishIds ?? [],
-        orders: newOrders,
-        updatedAt: now,
-      };
+          // Cập nhật ref & state lạc quan (optimistic) ngay lập tức để bấm liên tiếp nhiều đơn không bị ghi đè nhau
+          latestSheetsByDateRef.current.set(dateStr, updatedSheet);
+          setAllDailySheets((prev) =>
+            prev.map((s) => (s.date === dateStr ? updatedSheet : s))
+          );
+          if (dailySheet && dailySheet.date === dateStr) {
+            setDailySheet(updatedSheet);
+          }
 
-      if (dailySheet && dailySheet.date === dateStr) {
-        setDailySheet(updatedSheet);
-      }
-      await pushDailySheetToFirestore(updatedSheet, dishes);
+          await pushDailySheetToFirestore(updatedSheet, dishes);
+        });
+
+      sheetWriteQueueRef.current.set(dateStr, nextTask);
+      await nextTask;
     },
-    [dailySheet, allDailySheets, dishes]
+    [dailySheet, dishes]
   );
 
   // Đánh dấu đã trả (tiền mặt / chuyển khoản) hoặc hoàn tác cho bất kỳ đơn hàng nào trong 60 ngày
   const setOrderPaymentStatus = useCallback(
     async (dateStr: string, rowId: string, paymentMethod: PaymentMethod | null) => {
-      const targetSheet =
-        dailySheet && dailySheet.date === dateStr
-          ? dailySheet
-          : allDailySheets.find((s) => s.date === dateStr);
+      const targetSheet = latestSheetsByDateRef.current.get(dateStr);
       const targetRow = targetSheet?.orders.find((o) => o.id === rowId);
       if (!targetRow) return;
 
@@ -600,7 +625,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [dailySheet, allDailySheets, updateOrderInSheet]
+    [updateOrderInSheet]
   );
 
   // MÓN ĂN & MENU: Ghi lên Firebase

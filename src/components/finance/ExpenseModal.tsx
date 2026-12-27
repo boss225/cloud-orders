@@ -52,6 +52,8 @@ export default function ExpenseModal({
   const [newCatColor, setNewCatColor] = useState<string>(EXPENSE_COLOR_PALETTE[0]);
   const [isCreatingCat, setIsCreatingCat] = useState(false);
 
+  // CHỈ reset form khi mở modal hoặc đổi phiếu chi đang sửa — KHÔNG phụ thuộc vào `categories`
+  // để tránh mất trắng dữ liệu người dùng vừa nhập khi bấm "+ Thêm danh mục mới" ngay trong modal!
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
@@ -81,7 +83,8 @@ export default function ExpenseModal({
         setIsAddingCategory(true);
       }
     }
-  }, [isOpen, editingExpense, categories]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, editingExpense?.id]);
 
   useEffect(() => {
     if (!isOpen) return;

@@ -1,5 +1,11 @@
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
-import { getFirestore, initializeFirestore, Firestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  Firestore,
+} from 'firebase/firestore';
 
 export interface FirebaseConfig {
   apiKey: string;
@@ -51,12 +57,22 @@ export function getFirebaseInstance(): { app: FirebaseApp | null; db: Firestore 
 
     if (typeof window !== 'undefined') {
       try {
-        // Tự động fallback sang long-polling nếu WebChannel bị treo/chặn trên Safari, PWA hoặc mạng di động
+        // Bật cache IndexedDB đa tab để tải tức thì & giảm lượt đọc Firestore,
+        // kèm auto long-polling tránh treo trên Safari/PWA hoặc mạng di động.
         db = initializeFirestore(app, {
           experimentalAutoDetectLongPolling: true,
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
         });
       } catch {
-        db = getFirestore(app);
+        try {
+          db = initializeFirestore(app, {
+            experimentalAutoDetectLongPolling: true,
+          });
+        } catch {
+          db = getFirestore(app);
+        }
       }
     } else {
       db = getFirestore(app);

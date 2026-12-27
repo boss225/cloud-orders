@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import {
   Search,
   Banknote,
@@ -13,6 +13,7 @@ import {
   Download,
 } from 'lucide-react';
 import { PaymentMethod } from '@/types';
+import { getTodayString } from '@/lib/utils';
 import { FinanceOrderEntry } from './OverviewTab';
 import {
   downloadCsv,
@@ -30,6 +31,7 @@ interface Props {
   periodPaidBank: number;
   allUnpaidOrders: FinanceOrderEntry[];
   periodPaidOrders: FinanceOrderEntry[];
+  hasArchivedPeriodNotice?: boolean;
   hideAmounts: boolean;
   busyOrderId: string | null;
   onSetOrderPaid: (entry: FinanceOrderEntry, method: PaymentMethod | null) => Promise<void>;
@@ -43,6 +45,7 @@ export default function DebtsTab({
   periodPaidBank,
   allUnpaidOrders,
   periodPaidOrders,
+  hasArchivedPeriodNotice = false,
   hideAmounts,
   busyOrderId,
   onSetOrderPaid,
@@ -50,6 +53,7 @@ export default function DebtsTab({
 }: Props) {
   const [subTab, setSubTab] = useState<'unpaid' | 'paid'>('unpaid');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearch = useDeferredValue(searchQuery);
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'amount_desc'>('date_desc');
   const [paidMethodFilter, setPaidMethodFilter] = useState<'all' | 'cash' | 'bank_transfer'>('all');
 
@@ -60,7 +64,7 @@ export default function DebtsTab({
 
   const filteredList = useMemo(() => {
     const base = subTab === 'unpaid' ? allUnpaidOrders : periodPaidOrders;
-    const q = removeVietnameseTones(searchQuery.trim());
+    const q = removeVietnameseTones(deferredSearch.trim());
 
     const filtered = base.filter((entry) => {
       if (subTab === 'paid' && paidMethodFilter !== 'all') {
@@ -86,7 +90,7 @@ export default function DebtsTab({
       }
       return b.date.localeCompare(a.date) || b.stt - a.stt;
     });
-  }, [subTab, allUnpaidOrders, periodPaidOrders, searchQuery, sortBy, paidMethodFilter]);
+  }, [subTab, allUnpaidOrders, periodPaidOrders, deferredSearch, sortBy, paidMethodFilter]);
 
   const handleExportCsv = () => {
     downloadCsv(
@@ -112,7 +116,7 @@ export default function DebtsTab({
         e.isPaid ? (e.paymentMethod === 'bank_transfer' ? 'Chuyển khoản' : 'Tiền mặt') : '',
         e.paidAt ? formatTimeVN(e.paidAt) : '',
       ]),
-      `${subTab === 'unpaid' ? 'khach-dang-no' : 'don-da-tra'}-${new Date().toISOString().slice(0, 10)}.csv`
+      `${subTab === 'unpaid' ? 'khach-dang-no' : 'don-da-tra'}-${getTodayString()}.csv`
     );
   };
 
@@ -251,6 +255,13 @@ export default function DebtsTab({
             </div>
           </div>
         </div>
+
+        {/* Notice when viewing Paid tab across archived >60-day range */}
+        {subTab === 'paid' && hasArchivedPeriodNotice && (
+          <div className="px-3.5 sm:px-4 py-2.5 bg-blue-50/80 border-b border-blue-100 text-[11px] sm:text-fluid-2xs text-blue-800">
+            ℹ️ Danh sách chi tiết đơn đã trả lưu trong <strong>60 ngày gần nhất</strong> (và các đơn nợ cũ &gt;60 ngày vừa thu). Số tổng <strong>Đã thu</strong> ở thẻ trên luôn chính xác toàn thời gian từ Sổ cái.
+          </div>
+        )}
 
         {/* Orders List (1 row = 1 order, thumb-friendly mobile action bar) */}
         {filteredList.length === 0 ? (

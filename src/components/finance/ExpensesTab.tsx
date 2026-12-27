@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import {
   Plus,
   Search,
@@ -13,7 +13,12 @@ import {
   Banknote,
   CreditCard,
 } from 'lucide-react';
-import { ExpenseCategoryItem, ExpenseRecord } from '@/types';
+import {
+  DailyExpenseCategoryStat,
+  ExpenseCategoryItem,
+  ExpenseRecord,
+} from '@/types';
+import { getTodayString } from '@/lib/utils';
 import ExpenseDonutChart, { DonutSlice } from './ExpenseDonutChart';
 import {
   downloadCsv,
@@ -27,6 +32,9 @@ interface Props {
   periodLabel: string;
   expenses: ExpenseRecord[];
   categories: ExpenseCategoryItem[];
+  aggregatedCategoryStats?: Record<string, DailyExpenseCategoryStat>;
+  canLoadMore?: boolean;
+  onLoadMore?: () => void;
   hideAmounts: boolean;
   onAddExpense: () => void;
   onEditExpense: (expense: ExpenseRecord) => void;
@@ -38,6 +46,9 @@ export default function ExpensesTab({
   periodLabel,
   expenses,
   categories,
+  aggregatedCategoryStats,
+  canLoadMore = false,
+  onLoadMore,
   hideAmounts,
   onAddExpense,
   onEditExpense,
@@ -46,6 +57,7 @@ export default function ExpensesTab({
 }: Props) {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearch = useDeferredValue(searchQuery);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const categoryMap = useMemo(
@@ -67,23 +79,46 @@ export default function ExpensesTab({
     }
 
     let total = 0;
-    for (const exp of expenses) {
-      const amt = Math.max(0, Math.round(exp.amount || 0));
-      total += amt;
-      const cat = categoryMap.get(exp.categoryId);
-      const key = exp.categoryId || 'uncategorized';
-      const existing = map.get(key);
-      if (existing) {
-        existing.amount += amt;
-        existing.count += 1;
-      } else {
-        map.set(key, {
-          id: key,
-          name: cat?.name || exp.categoryName || 'Khác',
-          color: cat?.color || exp.categoryColor || '#64748b',
-          amount: amt,
-          count: 1,
-        });
+    if (aggregatedCategoryStats && Object.keys(aggregatedCategoryStats).length > 0) {
+      // Toàn thời gian: đọc trực tiếp từ sổ cái tháng để chính xác 100% dù có hàng nghìn phiếu chi
+      for (const stat of Object.values(aggregatedCategoryStats)) {
+        const amt = Math.max(0, Math.round(stat.amount || 0));
+        total += amt;
+        const cat = categoryMap.get(stat.categoryId);
+        const key = stat.categoryId || 'uncategorized';
+        const existing = map.get(key);
+        if (existing) {
+          existing.amount += amt;
+          existing.count += stat.count || 0;
+        } else {
+          map.set(key, {
+            id: key,
+            name: cat?.name || stat.name || 'Khác',
+            color: cat?.color || stat.color || '#64748b',
+            amount: amt,
+            count: stat.count || 0,
+          });
+        }
+      }
+    } else {
+      for (const exp of expenses) {
+        const amt = Math.max(0, Math.round(exp.amount || 0));
+        total += amt;
+        const cat = categoryMap.get(exp.categoryId);
+        const key = exp.categoryId || 'uncategorized';
+        const existing = map.get(key);
+        if (existing) {
+          existing.amount += amt;
+          existing.count += 1;
+        } else {
+          map.set(key, {
+            id: key,
+            name: cat?.name || exp.categoryName || 'Khác',
+            color: cat?.color || exp.categoryColor || '#64748b',
+            amount: amt,
+            count: 1,
+          });
+        }
       }
     }
 
@@ -92,10 +127,10 @@ export default function ExpensesTab({
     );
 
     return { slices: sorted, totalPeriodExpense: total };
-  }, [categories, categoryMap, expenses]);
+  }, [categories, categoryMap, expenses, aggregatedCategoryStats]);
 
   const filteredExpenses = useMemo(() => {
-    const q = removeVietnameseTones(searchQuery.trim());
+    const q = removeVietnameseTones(deferredSearch.trim());
     return expenses.filter((exp) => {
       if (selectedCategoryId && exp.categoryId !== selectedCategoryId) {
         return false;
@@ -106,7 +141,7 @@ export default function ExpensesTab({
       );
       return hay.includes(q);
     });
-  }, [expenses, selectedCategoryId, searchQuery]);
+  }, [expenses, selectedCategoryId, deferredSearch]);
 
   const groupedByDate = useMemo(() => {
     const groups = new Map<string, { date: string; total: number; items: ExpenseRecord[] }>();
@@ -138,7 +173,7 @@ export default function ExpensesTab({
         e.amount,
         e.note || '',
       ]),
-      `chi-phi-${new Date().toISOString().slice(0, 10)}.csv`
+      `chi-phi-${getTodayString()}.csv`
     );
   };
 
@@ -399,6 +434,18 @@ export default function ExpensesTab({
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {canLoadMore && onLoadMore && (
+          <div className="mt-4 text-center">
+            <button
+              type="button"
+              onClick={onLoadMore}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 text-fluid-xs font-bold transition touch-manipulation"
+            >
+              Tải thêm lịch sử chi tiêu cũ hơn
+            </button>
           </div>
         )}
       </section>

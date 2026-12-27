@@ -9,7 +9,7 @@ interface Props {
   hideAmounts?: boolean;
 }
 
-export default function RevenueBarChart({
+export default React.memo(function RevenueBarChart({
   buckets,
   showExpense = false,
   hideAmounts = false,
@@ -241,4 +241,4 @@ export default function RevenueBarChart({
       </div>
     </div>
   );
-}
+});

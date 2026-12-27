@@ -21,6 +21,7 @@ import { useOrder } from '@/context/OrderContext';
 import {
   ArchivedDebt,
   DailyDishStat,
+  DailyExpenseCategoryStat,
   DailyLedger,
   ExpenseCategoryItem,
   ExpenseRecord,
@@ -33,20 +34,23 @@ import {
   computeSalesPartFromSheet,
   deleteExpenseAndSyncLedger,
   EXPENSE_COLOR_PALETTE,
+  fetchPaidArchivedDebtsInRange,
   getMonthFromDate,
   mergeDishStats,
+  mergeExpenseCategoryStats,
   rebuildLedgersFromActiveData,
   saveExpenseCategoriesToFirestore,
   setArchivedDebtPaymentStatus,
-  subscribeArchivedDebts,
-  subscribeDailyLedgers,
+  subscribeDailyLedgersInRange,
   subscribeExpenseCategories,
-  subscribeExpenses,
+  subscribeExpensesInRange,
   subscribeMonthlyLedgers,
+  subscribeUnpaidArchivedDebts,
   syncStaleMonthlyLedgers,
   updateMonthlyLedgerReconciliation,
   upsertExpenseAndSyncLedger,
 } from '@/lib/ledgerSync';
+import { financeCache, makeRangeCacheKey } from '@/lib/financeCache';
 import {
   calculateOrderTotal,
   formatQuantity,
@@ -67,12 +71,16 @@ import {
   FinancePeriodPreset,
   isDateInRange,
   PeriodFilterState,
+  removeVietnameseTones,
   resolvePeriodRange,
 } from '@/components/finance/financeHelpers';
 
 type FinanceTab = 'overview' | 'expenses' | 'debts' | 'ledger';
 
 const HIDE_AMOUNTS_STORAGE_KEY = 'cloud_order_finance_hide_amounts';
+const DEFAULT_ALL_TIME_EXPENSE_LIMIT = 200;
+const DEFAULT_ALL_TIME_DAILY_LIMIT = 90;
+const SCOPED_EXPENSE_LIMIT = 500;
 
 export default function FinancePage() {
   const router = useRouter();
@@ -100,14 +108,44 @@ export default function FinancePage() {
     };
   });
   const [isCustomPickerOpen, setIsCustomPickerOpen] = useState(false);
+  const [allTimeExpenseLimit, setAllTimeExpenseLimit] = useState(DEFAULT_ALL_TIME_EXPENSE_LIMIT);
+  const [allTimeDailyLimit, setAllTimeDailyLimit] = useState(DEFAULT_ALL_TIME_DAILY_LIMIT);
 
-  // Firestore synced states
-  const [categories, setCategories] = useState<ExpenseCategoryItem[]>([]);
-  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
-  const [storedDailyLedgers, setStoredDailyLedgers] = useState<DailyLedger[]>([]);
-  const [storedMonthlyLedgers, setStoredMonthlyLedgers] = useState<MonthlyLedger[]>([]);
-  const [archivedDebts, setArchivedDebts] = useState<ArchivedDebt[]>([]);
-  const [isLoadingFinance, setIsLoadingFinance] = useState(true);
+  const resolvedRange = useMemo(() => resolvePeriodRange(period), [period]);
+  const isAllTime = !resolvedRange.fromDate && !resolvedRange.toDate;
+  const effectiveExpenseLimit = isAllTime ? allTimeExpenseLimit : SCOPED_EXPENSE_LIMIT;
+  const effectiveDailyLimit = isAllTime ? allTimeDailyLimit : undefined;
+  const expenseCacheKey = makeRangeCacheKey(
+    resolvedRange.fromDate,
+    resolvedRange.toDate,
+    effectiveExpenseLimit
+  );
+  const dailyCacheKey = makeRangeCacheKey(
+    resolvedRange.fromDate,
+    resolvedRange.toDate,
+    effectiveDailyLimit
+  );
+
+  // Hydrate immediately from SWR cache (0ms render on navigation back!)
+  const [categories, setCategories] = useState<ExpenseCategoryItem[]>(
+    () => financeCache.getCategories() ?? []
+  );
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>(
+    () => financeCache.getExpenses(expenseCacheKey) ?? []
+  );
+  const [storedDailyLedgers, setStoredDailyLedgers] = useState<DailyLedger[]>(
+    () => financeCache.getDailyLedgers(dailyCacheKey) ?? []
+  );
+  const [storedMonthlyLedgers, setStoredMonthlyLedgers] = useState<MonthlyLedger[]>(
+    () => financeCache.getMonthlyLedgers() ?? []
+  );
+  const [unpaidArchivedDebts, setUnpaidArchivedDebts] = useState<ArchivedDebt[]>(
+    () => financeCache.getUnpaidArchivedDebts() ?? []
+  );
+  const [paidArchivedDebts, setPaidArchivedDebts] = useState<ArchivedDebt[]>([]);
+  const [isLoadingFinance, setIsLoadingFinance] = useState<boolean>(
+    () => !financeCache.getMonthlyLedgers() && !financeCache.getDailyLedgers(dailyCacheKey)
+  );
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Modals & action busy states
@@ -122,7 +160,7 @@ export default function FinancePage() {
 
   const syncedStaleOnceRef = useRef(false);
 
-  // Load hideAmounts preference from localStorage
+  // Load hideAmounts preference
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
@@ -155,31 +193,20 @@ export default function FinancePage() {
     return () => window.clearTimeout(t);
   }, [toastMsg]);
 
-  // Subscribe realtime to all finance collections
+  // 1. Static / lightweight global subscriptions (categories, monthly_ledgers, unpaid archived_debts)
   useEffect(() => {
-    if (isAuthLoading) {
-      setIsLoadingFinance(true);
-      return;
-    }
+    if (isAuthLoading) return;
     if (!canAccessAdminData) {
+      financeCache.clearAll();
       setCategories([]);
       setExpenses([]);
       setStoredDailyLedgers([]);
       setStoredMonthlyLedgers([]);
-      setArchivedDebts([]);
+      setUnpaidArchivedDebts([]);
+      setPaidArchivedDebts([]);
       setIsLoadingFinance(false);
       return;
     }
-
-    setIsLoadingFinance(true);
-    setLoadError(null);
-    let loadedCount = 0;
-    const markLoaded = () => {
-      loadedCount += 1;
-      if (loadedCount >= 2) {
-        setIsLoadingFinance(false);
-      }
-    };
 
     const onErr = (err: Error) => {
       setLoadError(err.message || 'Không thể tải dữ liệu Thu chi từ Firebase');
@@ -187,37 +214,116 @@ export default function FinancePage() {
     };
 
     const unsubCats = subscribeExpenseCategories((data) => {
+      financeCache.setCategories(data);
       setCategories(data);
     }, onErr);
 
-    const unsubExp = subscribeExpenses((data) => {
-      setExpenses(data);
-      markLoaded();
-    }, onErr);
-
-    const unsubDaily = subscribeDailyLedgers((data) => {
-      setStoredDailyLedgers(data);
-      markLoaded();
-    }, onErr);
-
     const unsubMonthly = subscribeMonthlyLedgers((data) => {
+      financeCache.setMonthlyLedgers(data);
       setStoredMonthlyLedgers(data);
+      setIsLoadingFinance(false);
     }, onErr);
 
-    const unsubDebts = subscribeArchivedDebts((data) => {
-      setArchivedDebts(data);
+    const unsubUnpaidDebts = subscribeUnpaidArchivedDebts((data) => {
+      financeCache.setUnpaidArchivedDebts(data);
+      setUnpaidArchivedDebts(data);
     }, onErr);
 
     return () => {
       unsubCats();
-      unsubExp();
-      unsubDaily();
       unsubMonthly();
-      unsubDebts();
+      unsubUnpaidDebts();
     };
   }, [isAuthLoading, canAccessAdminData]);
 
-  // Auto-sync stale monthly_ledgers once when daily_ledgers are ahead
+  // 2. Period-scoped subscriptions (expenses + daily_ledgers) — tiết kiệm >90% lượt đọc Firestore
+  useEffect(() => {
+    if (isAuthLoading || !canAccessAdminData) return;
+
+    const cachedExp = financeCache.getExpenses(expenseCacheKey);
+    const cachedDaily = financeCache.getDailyLedgers(dailyCacheKey);
+    if (cachedExp) setExpenses(cachedExp);
+    if (cachedDaily) setStoredDailyLedgers(cachedDaily);
+
+    const hasWarmData = Boolean(cachedExp || cachedDaily || financeCache.getMonthlyLedgers());
+    if (!hasWarmData) {
+      setIsLoadingFinance(true);
+    }
+    setLoadError(null);
+
+    const onErr = (err: Error) => {
+      setLoadError(err.message || 'Không thể tải dữ liệu kỳ này từ Firebase');
+      setIsLoadingFinance(false);
+    };
+
+    const unsubExp = subscribeExpensesInRange(
+      {
+        fromDate: resolvedRange.fromDate,
+        toDate: resolvedRange.toDate,
+        maxCount: effectiveExpenseLimit,
+      },
+      (data) => {
+        financeCache.setExpenses(expenseCacheKey, data);
+        setExpenses(data);
+        setIsLoadingFinance(false);
+      },
+      onErr
+    );
+
+    const unsubDaily = subscribeDailyLedgersInRange(
+      {
+        fromDate: resolvedRange.fromDate,
+        toDate: resolvedRange.toDate,
+        maxCount: effectiveDailyLimit,
+      },
+      (data) => {
+        financeCache.setDailyLedgers(dailyCacheKey, data);
+        setStoredDailyLedgers(data);
+        setIsLoadingFinance(false);
+      },
+      onErr
+    );
+
+    return () => {
+      unsubExp();
+      unsubDaily();
+    };
+  }, [
+    isAuthLoading,
+    canAccessAdminData,
+    resolvedRange.fromDate,
+    resolvedRange.toDate,
+    effectiveExpenseLimit,
+    effectiveDailyLimit,
+    expenseCacheKey,
+    dailyCacheKey,
+  ]);
+
+  // 3. On-demand load paid archived debts (>60d) ONLY when viewing Công nợ tab
+  useEffect(() => {
+    if (!canAccessAdminData || activeTab !== 'debts') return;
+    const key = makeRangeCacheKey(resolvedRange.fromDate, resolvedRange.toDate);
+    const cached = financeCache.getPaidArchivedDebts(key);
+    if (cached) {
+      setPaidArchivedDebts(cached);
+      return;
+    }
+
+    let cancelled = false;
+    fetchPaidArchivedDebtsInRange(resolvedRange.fromDate, resolvedRange.toDate)
+      .then((data) => {
+        if (cancelled) return;
+        financeCache.setPaidArchivedDebts(key, data);
+        setPaidArchivedDebts(data);
+      })
+      .catch((err) => console.warn('[Ledger] Lỗi tải đơn lưu trữ đã trả:', err));
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canAccessAdminData, activeTab, resolvedRange.fromDate, resolvedRange.toDate]);
+
+  // Auto-sync stale monthly_ledgers once per session when daily_ledgers are newer
   useEffect(() => {
     if (!canAccessAdminData || syncedStaleOnceRef.current) return;
     if (storedDailyLedgers.length === 0) return;
@@ -236,17 +342,18 @@ export default function FinancePage() {
     );
   }, [allDailySheets]);
 
-  // Detect unsynced active sales dates (for first-time backfill banner)
+  // Detect unsynced active sales dates within the currently loaded daily window
   const unsyncedActiveDatesCount = useMemo(() => {
     const storedSet = new Set(storedDailyLedgers.map((l) => l.date));
     let missing = 0;
     for (const d of Array.from(activeSheetDates)) {
+      if (!isDateInRange(d, resolvedRange.fromDate, resolvedRange.toDate)) continue;
       if (!storedSet.has(d)) missing += 1;
     }
     return missing;
-  }, [activeSheetDates, storedDailyLedgers]);
+  }, [activeSheetDates, storedDailyLedgers, resolvedRange.fromDate, resolvedRange.toDate]);
 
-  // Merge live 60-day sheets + live expenses + archived daily_ledgers into accurate effectiveDailyLedgers
+  // Merge live 60-day sheets + scoped expenses + scoped daily_ledgers
   const effectiveDailyLedgers = useMemo<DailyLedger[]>(() => {
     const sheetsByDate = new Map(allDailySheets.map((s) => [s.date, s]));
     const storedByDate = new Map(storedDailyLedgers.map((l) => [l.date, l]));
@@ -259,16 +366,27 @@ export default function FinancePage() {
 
     const allDates = new Set<string>([
       ...Array.from(storedByDate.keys()),
-      ...Array.from(sheetsByDate.keys()),
       ...Array.from(expensesByDate.keys()),
     ]);
+    for (const s of allDailySheets) {
+      if (isDateInRange(s.date, resolvedRange.fromDate, resolvedRange.toDate)) {
+        allDates.add(s.date);
+      }
+    }
 
     const result: DailyLedger[] = [];
     for (const dateStr of Array.from(allDates)) {
       const sheet = sheetsByDate.get(dateStr);
       const stored = storedByDate.get(dateStr);
-      const dayExpenses = expensesByDate.get(dateStr) || [];
-      const expPart = computeExpensesPart(dayExpenses);
+      const dayExpenses = expensesByDate.get(dateStr);
+      const hasLiveExpenses = Boolean(dayExpenses && dayExpenses.length > 0);
+      const expPart = hasLiveExpenses
+        ? computeExpensesPart(dayExpenses!)
+        : {
+            expenseCount: stored?.expenseCount ?? 0,
+            totalExpense: stored?.totalExpense ?? 0,
+            expenseByCategory: stored?.expenseByCategory ?? {},
+          };
       const month = getMonthFromDate(dateStr);
 
       if (sheet && sheet.orders.some((o) => !isSampleOrderId(o.id))) {
@@ -312,15 +430,15 @@ export default function FinancePage() {
           expenseByCategory: expPart.expenseByCategory,
           dishStats: {},
           isArchived: false,
-          updatedAt: dayExpenses[0]?.updatedAt || '',
+          updatedAt: dayExpenses?.[0]?.updatedAt || stored?.updatedAt || '',
         });
       }
     }
 
     return result.sort((a, b) => b.date.localeCompare(a.date));
-  }, [allDailySheets, storedDailyLedgers, expenses, dishes]);
+  }, [allDailySheets, storedDailyLedgers, expenses, dishes, resolvedRange.fromDate, resolvedRange.toDate]);
 
-  // Build effectiveMonthlyLedgers combining effectiveDailyLedgers + storedMonthlyLedgers reconciliation metadata
+  // Effective monthly ledgers: sử dụng storedMonthlyLedgers cho các tháng lịch sử + dữ liệu live cho tháng hiện hành
   const effectiveMonthlyLedgers = useMemo<MonthlyLedger[]>(() => {
     const storedMonthMap = new Map(storedMonthlyLedgers.map((m) => [m.month, m]));
     const byMonth = new Map<string, DailyLedger[]>();
@@ -332,15 +450,30 @@ export default function FinancePage() {
     }
 
     const months = new Set<string>([
-      ...Array.from(byMonth.keys()),
       ...Array.from(storedMonthMap.keys()),
+      ...Array.from(byMonth.keys()),
     ]);
+
+    // Nếu đang ở chế độ lọc 1 ngày / khoảng ngày ngắn, không ghi đè monthly_ledger của cả tháng bằng dữ liệu 1 ngày!
+    const canRebuildMonthFromScopedDailies = (month: string) => {
+      if (isAllTime) {
+        // Chỉ tính lại từ daily cho các tháng nằm gọn trong cửa sổ daily đã tải (nhỏ hơn giới hạn)
+        if (storedDailyLedgers.length < allTimeDailyLimit) return true;
+        const oldestLoadedDate = storedDailyLedgers[storedDailyLedgers.length - 1]?.date;
+        if (!oldestLoadedDate) return true;
+        return month > getMonthFromDate(oldestLoadedDate);
+      }
+      if (resolvedRange.isMonth && resolvedRange.monthKey === month) {
+        return true;
+      }
+      return false;
+    };
 
     const list: MonthlyLedger[] = [];
     for (const month of Array.from(months)) {
-      const dls = byMonth.get(month) || [];
       const existing = storedMonthMap.get(month);
-      if (dls.length > 0) {
+      const dls = byMonth.get(month) || [];
+      if (dls.length > 0 && (!existing || canRebuildMonthFromScopedDailies(month))) {
         list.push(buildMonthlyLedgerFromDailyLedgers(month, dls, existing));
       } else if (existing) {
         list.push(existing);
@@ -348,12 +481,17 @@ export default function FinancePage() {
     }
 
     return list.sort((a, b) => b.month.localeCompare(a.month));
-  }, [effectiveDailyLedgers, storedMonthlyLedgers]);
+  }, [
+    effectiveDailyLedgers,
+    storedMonthlyLedgers,
+    storedDailyLedgers,
+    isAllTime,
+    allTimeDailyLimit,
+    resolvedRange.isMonth,
+    resolvedRange.monthKey,
+  ]);
 
-  // Resolved period range
-  const resolvedRange = useMemo(() => resolvePeriodRange(period), [period]);
-
-  // Filter daily ledgers & expenses by selected period
+  // Filter daily ledgers for scoped periods
   const filteredDailyLedgers = useMemo(() => {
     return effectiveDailyLedgers.filter((dl) =>
       isDateInRange(dl.date, resolvedRange.fromDate, resolvedRange.toDate)
@@ -366,8 +504,9 @@ export default function FinancePage() {
     );
   }, [expenses, resolvedRange]);
 
-  // Aggregate KPI totals & dishStats for selected period
-  const { periodTotals, periodDishStats } = useMemo(() => {
+  // Aggregate KPI totals, dishStats & all-time expense categories
+  // FAST-PATH: Khi xem "Toàn thời gian", tổng hợp trực tiếp từ monthly_ledgers (chỉ ~12 docs/năm!)
+  const { periodTotals, periodDishStats, allTimeExpenseCategories } = useMemo(() => {
     let orderCount = 0;
     let morningOrderCount = 0;
     let afternoonOrderCount = 0;
@@ -379,19 +518,38 @@ export default function FinancePage() {
     let totalExpense = 0;
     let expenseCount = 0;
     const dishStatsMap: Record<string, DailyDishStat> = {};
+    const expCatMap: Record<string, DailyExpenseCategoryStat> = {};
 
-    for (const dl of filteredDailyLedgers) {
-      orderCount += dl.orderCount || 0;
-      morningOrderCount += dl.morningOrderCount || 0;
-      afternoonOrderCount += dl.afternoonOrderCount || 0;
-      totalRevenue += dl.totalRevenue || 0;
-      paidCashAmount += dl.paidCashAmount || 0;
-      paidBankAmount += dl.paidBankAmount || 0;
-      paidTotalAmount += dl.paidTotalAmount || 0;
-      unpaidAmount += dl.unpaidAmount || 0;
-      totalExpense += dl.totalExpense || 0;
-      expenseCount += dl.expenseCount || 0;
-      mergeDishStats(dishStatsMap, dl.dishStats);
+    if (isAllTime && effectiveMonthlyLedgers.length > 0) {
+      for (const ml of effectiveMonthlyLedgers) {
+        orderCount += ml.orderCount || 0;
+        totalRevenue += ml.totalRevenue || 0;
+        paidCashAmount += ml.paidCashAmount || 0;
+        paidBankAmount += ml.paidBankAmount || 0;
+        paidTotalAmount += ml.paidTotalAmount || 0;
+        unpaidAmount += ml.unpaidAmount || 0;
+        totalExpense += ml.totalExpense || 0;
+        mergeDishStats(dishStatsMap, ml.dishStats);
+        mergeExpenseCategoryStats(expCatMap, ml.expenseByCategory);
+      }
+      for (const stat of Object.values(expCatMap)) {
+        expenseCount += stat.count || 0;
+      }
+    } else {
+      for (const dl of filteredDailyLedgers) {
+        orderCount += dl.orderCount || 0;
+        morningOrderCount += dl.morningOrderCount || 0;
+        afternoonOrderCount += dl.afternoonOrderCount || 0;
+        totalRevenue += dl.totalRevenue || 0;
+        paidCashAmount += dl.paidCashAmount || 0;
+        paidBankAmount += dl.paidBankAmount || 0;
+        paidTotalAmount += dl.paidTotalAmount || 0;
+        unpaidAmount += dl.unpaidAmount || 0;
+        totalExpense += dl.totalExpense || 0;
+        expenseCount += dl.expenseCount || 0;
+        mergeDishStats(dishStatsMap, dl.dishStats);
+        mergeExpenseCategoryStats(expCatMap, dl.expenseByCategory);
+      }
     }
 
     return {
@@ -410,8 +568,9 @@ export default function FinancePage() {
         cashflowNet: paidTotalAmount - totalExpense,
       },
       periodDishStats: Object.values(dishStatsMap),
+      allTimeExpenseCategories: isAllTime ? expCatMap : undefined,
     };
-  }, [filteredDailyLedgers]);
+  }, [isAllTime, effectiveMonthlyLedgers, filteredDailyLedgers]);
 
   // Chart buckets
   const chartBuckets = useMemo(() => {
@@ -424,82 +583,108 @@ export default function FinancePage() {
     });
   }, [resolvedRange, filteredDailyLedgers, effectiveMonthlyLedgers, allDailySheets, dishes]);
 
-  // Build unified Order Entries (from 60-day active sheets + >60-day archived_debts)
-  const { allUnpaidOrders, periodPaidOrders, totalAllTimeUnpaidAmount } = useMemo(() => {
-    const dishMap = new Map(dishes.map((d) => [d.id, d]));
-    const entries: FinanceOrderEntry[] = [];
-    const seenIds = new Set<string>();
+  // Unified Order Entries (60-day active sheets + unpaid archived_debts + on-demand paid archived_debts)
+  const { allUnpaidOrders, periodPaidOrders, totalAllTimeUnpaidAmount, hasArchivedPeriodNotice } =
+    useMemo(() => {
+      const dishMap = new Map(dishes.map((d) => [d.id, d]));
+      const entries: FinanceOrderEntry[] = [];
+      const seenIds = new Set<string>();
 
-    // 1. Active 60-day sheets
-    for (const sheet of allDailySheets) {
-      for (const order of sheet.orders || []) {
-        if (isSampleOrderId(order.id)) continue;
-        seenIds.add(order.id);
-        const total = calculateOrderTotal(order, dishMap).total;
-        const summaryParts: string[] = [];
-        for (const [dishId, rawQty] of Object.entries(order.items || {})) {
-          const qty = roundQuantity(Number(rawQty));
-          if (qty <= 0) continue;
-          const dish = dishMap.get(dishId);
-          summaryParts.push(`${dish?.shortName || dish?.name || dishId} x${formatQuantity(qty)}`);
+      for (const sheet of allDailySheets) {
+        for (const order of sheet.orders || []) {
+          if (isSampleOrderId(order.id)) continue;
+          seenIds.add(order.id);
+          const total = calculateOrderTotal(order, dishMap).total;
+          const summaryParts: string[] = [];
+          for (const [dishId, rawQty] of Object.entries(order.items || {})) {
+            const qty = roundQuantity(Number(rawQty));
+            if (qty <= 0) continue;
+            const dish = dishMap.get(dishId);
+            summaryParts.push(`${dish?.shortName || dish?.name || dishId} x${formatQuantity(qty)}`);
+          }
+          entries.push({
+            id: order.id,
+            source: 'sheet',
+            date: sheet.date,
+            session: order.session || 'morning',
+            stt: order.stt,
+            customerName: order.customerName || '',
+            roomOrAddress: order.roomOrAddress || '',
+            phone: order.phone,
+            itemsSummary: summaryParts.join(', '),
+            totalAmount: total,
+            isPaid: Boolean(order.isPaid),
+            paymentMethod: order.paymentMethod,
+            paidAt: order.paidAt,
+            createdAt: order.createdAt || '',
+          });
         }
-        entries.push({
-          id: order.id,
-          source: 'sheet',
-          date: sheet.date,
-          session: order.session || 'morning',
-          stt: order.stt,
-          customerName: order.customerName || '',
-          roomOrAddress: order.roomOrAddress || '',
-          phone: order.phone,
-          itemsSummary: summaryParts.join(', '),
-          totalAmount: total,
-          isPaid: Boolean(order.isPaid),
-          paymentMethod: order.paymentMethod,
-          paidAt: order.paidAt,
-          createdAt: order.createdAt || '',
-        });
       }
-    }
 
-    // 2. Archived debts (>60 days)
-    for (const debt of archivedDebts) {
-      if (seenIds.has(debt.id)) continue;
-      const summaryParts = (debt.itemsSnapshot || []).map(
-        (it) => `${it.shortName || it.name} x${formatQuantity(it.qty)}`
+      const appendArchived = (list: ArchivedDebt[]) => {
+        for (const debt of list) {
+          if (seenIds.has(debt.id)) continue;
+          seenIds.add(debt.id);
+          const summaryParts = (debt.itemsSnapshot || []).map(
+            (it) => `${it.shortName || it.name} x${formatQuantity(it.qty)}`
+          );
+          entries.push({
+            id: debt.id,
+            source: 'archived',
+            date: debt.date,
+            session: debt.session || 'morning',
+            stt: debt.stt,
+            customerName: debt.customerName || '',
+            roomOrAddress: debt.roomOrAddress || '',
+            phone: debt.phone,
+            itemsSummary: summaryParts.join(', '),
+            totalAmount: debt.totalAmount || 0,
+            isPaid: Boolean(debt.isPaid),
+            paymentMethod: debt.paymentMethod,
+            paidAt: debt.paidAt,
+            createdAt: debt.createdAt || '',
+          });
+        }
+      };
+
+      appendArchived(unpaidArchivedDebts);
+      appendArchived(paidArchivedDebts);
+
+      const unpaid = entries.filter((e) => !e.isPaid);
+      const paidInPeriod = entries.filter(
+        (e) => e.isPaid && isDateInRange(e.date, resolvedRange.fromDate, resolvedRange.toDate)
       );
-      entries.push({
-        id: debt.id,
-        source: 'archived',
-        date: debt.date,
-        session: debt.session || 'morning',
-        stt: debt.stt,
-        customerName: debt.customerName || '',
-        roomOrAddress: debt.roomOrAddress || '',
-        phone: debt.phone,
-        itemsSummary: summaryParts.join(', '),
-        totalAmount: debt.totalAmount || 0,
-        isPaid: Boolean(debt.isPaid),
-        paymentMethod: debt.paymentMethod,
-        paidAt: debt.paidAt,
-        createdAt: debt.createdAt || '',
-      });
-    }
+      const totalUnpaid = unpaid.reduce((s, e) => s + e.totalAmount, 0);
 
-    const unpaid = entries.filter((e) => !e.isPaid);
-    const paidInPeriod = entries.filter(
-      (e) => e.isPaid && isDateInRange(e.date, resolvedRange.fromDate, resolvedRange.toDate)
-    );
-    const totalUnpaid = unpaid.reduce((s, e) => s + e.totalAmount, 0);
+      // Kiểm tra xem kỳ đang chọn có ngày nào đã lưu trữ (>60 ngày) không
+      const hasArchived =
+        isAllTime
+          ? storedMonthlyLedgers.some((m) => {
+              const hasAnySheetInMonth = allDailySheets.some(
+                (s) => s.date.startsWith(m.month) && s.orders.length > 0
+              );
+              return !hasAnySheetInMonth && m.orderCount > 0;
+            })
+          : filteredDailyLedgers.some((dl) => dl.isArchived);
 
-    return {
-      allUnpaidOrders: unpaid,
-      periodPaidOrders: paidInPeriod,
-      totalAllTimeUnpaidAmount: totalUnpaid,
-    };
-  }, [allDailySheets, archivedDebts, dishes, resolvedRange]);
+      return {
+        allUnpaidOrders: unpaid,
+        periodPaidOrders: paidInPeriod,
+        totalAllTimeUnpaidAmount: totalUnpaid,
+        hasArchivedPeriodNotice: hasArchived,
+      };
+    }, [
+      allDailySheets,
+      unpaidArchivedDebts,
+      paidArchivedDebts,
+      dishes,
+      resolvedRange,
+      isAllTime,
+      storedMonthlyLedgers,
+      filteredDailyLedgers,
+    ]);
 
-  // Recent unique suppliers for ExpenseModal autocomplete
+  // Recent unique suppliers
   const recentSuppliers = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
@@ -514,7 +699,6 @@ export default function FinancePage() {
     return list;
   }, [expenses]);
 
-  // Active PaymentBillModal order object
   const activeBillOrder = useMemo(() => {
     if (!billTarget) return null;
     const sheet = allDailySheets.find((s) => s.date === billTarget.date);
@@ -524,10 +708,17 @@ export default function FinancePage() {
   // Handlers
   const handleCreateCategory = useCallback(
     async (name: string, color: string): Promise<ExpenseCategoryItem> => {
+      const trimmed = name.trim();
+      const norm = removeVietnameseTones(trimmed);
+      const existing = categories.find((c) => removeVietnameseTones(c.name) === norm);
+      if (existing) {
+        return existing;
+      }
+
       const now = new Date().toISOString();
       const created: ExpenseCategoryItem = {
         id: `ecat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        name: name.trim(),
+        name: trimmed,
         color: color || EXPENSE_COLOR_PALETTE[categories.length % EXPENSE_COLOR_PALETTE.length],
         orderIndex: categories.length,
         createdAt: now,
@@ -572,6 +763,12 @@ export default function FinancePage() {
           await setOrderPaymentStatus(entry.date, entry.id, method);
         } else {
           await setArchivedDebtPaymentStatus(entry.id, method);
+          financeCache.invalidatePaidArchivedDebts();
+          const refreshed = await fetchPaidArchivedDebtsInRange(
+            resolvedRange.fromDate,
+            resolvedRange.toDate
+          );
+          setPaidArchivedDebts(refreshed);
         }
         showToast(
           method === null
@@ -585,7 +782,7 @@ export default function FinancePage() {
         setBusyOrderId(null);
       }
     },
-    [setOrderPaymentStatus, showToast]
+    [setOrderPaymentStatus, showToast, resolvedRange.fromDate, resolvedRange.toDate]
   );
 
   const handleOpenBill = useCallback(
@@ -593,11 +790,14 @@ export default function FinancePage() {
       if (entry.source === 'sheet') {
         setBillTarget({ date: entry.date, orderId: entry.id });
       } else {
-        const debt = archivedDebts.find((d) => d.id === entry.id) || null;
+        const debt =
+          unpaidArchivedDebts.find((d) => d.id === entry.id) ||
+          paidArchivedDebts.find((d) => d.id === entry.id) ||
+          null;
         setSelectedArchivedDebt(debt);
       }
     },
-    [archivedDebts]
+    [unpaidArchivedDebts, paidArchivedDebts]
   );
 
   const handleRebuildLedgers = useCallback(async () => {
@@ -673,6 +873,8 @@ export default function FinancePage() {
   ];
 
   const activeTabMeta = tabs.find((t) => t.id === activeTab) || tabs[0];
+  const canLoadMoreExpenses = isAllTime && expenses.length >= allTimeExpenseLimit;
+  const canLoadMoreDailyLedgers = isAllTime && storedDailyLedgers.length >= allTimeDailyLimit;
 
   return (
     <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 pt-2.5 sm:pt-5 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:pb-10 space-y-3 sm:space-y-4">
@@ -688,7 +890,7 @@ export default function FinancePage() {
           </p>
         </div>
 
-        {/* Mobile quick controls in header (Hide/Show amounts on all tabs) */}
+        {/* Mobile quick eye toggle */}
         <div className="flex sm:hidden items-center gap-1.5 shrink-0">
           <button
             type="button"
@@ -786,7 +988,6 @@ export default function FinancePage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Pick a month */}
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
                 <label className="block text-fluid-2xs font-bold text-slate-600">
                   Theo tháng cụ thể
@@ -818,7 +1019,6 @@ export default function FinancePage() {
                 </div>
               </div>
 
-              {/* Pick a date range */}
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
                 <label className="block text-fluid-2xs font-bold text-slate-600">
                   Theo khoảng ngày
@@ -868,14 +1068,14 @@ export default function FinancePage() {
         )}
       </div>
 
-      {/* Backfill prompt when active sales sheets haven't been persisted to permanent daily_ledgers yet */}
+      {/* Backfill prompt */}
       {!isLoadingFinance && unsyncedActiveDatesCount > 0 && (
         <div className="px-4 py-3 rounded-2xl bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-fluid-xs text-blue-900">
             <AlertTriangle className="w-4 h-4 text-blue-600 shrink-0" />
             <span>
-              Có <strong>{unsyncedActiveDatesCount} ngày bán</strong> hiện tại chưa được ghi vào{' '}
-              <strong>Sổ cái vĩnh viễn</strong>. Đồng bộ 1 lần để chốt lưu trữ an toàn trước mốc 60 ngày.
+              Có <strong>{unsyncedActiveDatesCount} ngày bán</strong> chưa ghi vào{' '}
+              <strong>Sổ cái vĩnh viễn</strong>. Đồng bộ 1 lần để lưu trữ an toàn trước mốc 60 ngày.
             </span>
           </div>
           <button
@@ -903,7 +1103,7 @@ export default function FinancePage() {
           {[1, 2, 3, 4].map((k) => (
             <div
               key={k}
-              className="h-44 rounded-2xl bg-white border border-slate-200/80 animate-pulse"
+              className="h-44 rounded-[22px] bg-white/90 border border-slate-200/80 animate-pulse"
             />
           ))}
         </div>
@@ -929,6 +1129,9 @@ export default function FinancePage() {
               periodLabel={resolvedRange.label}
               expenses={filteredExpenses}
               categories={categories}
+              aggregatedCategoryStats={allTimeExpenseCategories}
+              canLoadMore={canLoadMoreExpenses}
+              onLoadMore={() => setAllTimeExpenseLimit((prev) => prev + 200)}
               hideAmounts={hideAmounts}
               onAddExpense={() => {
                 setEditingExpense(null);
@@ -951,6 +1154,7 @@ export default function FinancePage() {
               periodPaidBank={periodTotals.paidBankAmount}
               allUnpaidOrders={allUnpaidOrders}
               periodPaidOrders={periodPaidOrders}
+              hasArchivedPeriodNotice={hasArchivedPeriodNotice}
               hideAmounts={hideAmounts}
               busyOrderId={busyOrderId}
               onSetOrderPaid={handleSetOrderPaid}
@@ -965,6 +1169,8 @@ export default function FinancePage() {
               dailyLedgers={effectiveDailyLedgers}
               monthlyLedgers={effectiveMonthlyLedgers}
               activeSheetDates={activeSheetDates}
+              canLoadMoreDaily={canLoadMoreDailyLedgers}
+              onLoadMoreDaily={() => setAllTimeDailyLimit((prev) => prev + 90)}
               hideAmounts={hideAmounts}
               isRebuilding={isRebuilding}
               onRebuildLedgers={handleRebuildLedgers}
@@ -975,7 +1181,7 @@ export default function FinancePage() {
         </>
       )}
 
-      {/* Mobile Floating '+' Button on Expenses tab (safe-area aware) */}
+      {/* Mobile Floating '+' Button on Expenses tab */}
       {activeTab === 'expenses' && (
         <button
           type="button"
@@ -990,7 +1196,7 @@ export default function FinancePage() {
         </button>
       )}
 
-      {/* Mobile Fixed Bottom Tab Bar (native-like frosted dock) */}
+      {/* Mobile Fixed Bottom Tab Bar */}
       <nav
         aria-label="Điều hướng Thu chi"
         className="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] shadow-[0_-6px_24px_-6px_rgba(15,23,42,0.08)]"
@@ -1094,6 +1300,12 @@ export default function FinancePage() {
           setBusyOrderId(debtId);
           try {
             await setArchivedDebtPaymentStatus(debtId, method);
+            financeCache.invalidatePaidArchivedDebts();
+            const refreshed = await fetchPaidArchivedDebtsInRange(
+              resolvedRange.fromDate,
+              resolvedRange.toDate
+            );
+            setPaidArchivedDebts(refreshed);
             showToast(
               method === null
                 ? 'Đã hoàn tác đơn lưu trữ về Chưa trả'

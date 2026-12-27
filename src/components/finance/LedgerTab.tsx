@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import {
   Search,
   Download,
@@ -13,7 +13,7 @@ import {
   Archive,
 } from 'lucide-react';
 import { DailyDishStat, DailyLedger, MonthlyLedger } from '@/types';
-import { formatQuantity } from '@/lib/utils';
+import { formatQuantity, getTodayString } from '@/lib/utils';
 import {
   downloadCsv,
   formatMonthLabel,
@@ -29,6 +29,8 @@ interface Props {
   dailyLedgers: DailyLedger[];
   monthlyLedgers: MonthlyLedger[];
   activeSheetDates: Set<string>;
+  canLoadMoreDaily?: boolean;
+  onLoadMoreDaily?: () => void;
   hideAmounts: boolean;
   isRebuilding: boolean;
   onRebuildLedgers: () => Promise<void>;
@@ -42,6 +44,8 @@ export default function LedgerTab({
   dailyLedgers,
   monthlyLedgers,
   activeSheetDates,
+  canLoadMoreDaily = false,
+  onLoadMoreDaily,
   hideAmounts,
   isRebuilding,
   onRebuildLedgers,
@@ -49,6 +53,7 @@ export default function LedgerTab({
   onJumpToOrderDate,
 }: Props) {
   const [dishSearch, setDishSearch] = useState('');
+  const deferredDishSearch = useDeferredValue(dishSearch);
   const [dishSort, setDishSort] = useState<'qty_desc' | 'rev_desc' | 'qty_asc'>('qty_desc');
   const [ledgerView, setLedgerView] = useState<'monthly' | 'daily'>('monthly');
   const [closingMonth, setClosingMonth] = useState<string | null>(null);
@@ -59,7 +64,7 @@ export default function LedgerTab({
   );
 
   const filteredDishes = useMemo(() => {
-    const q = removeVietnameseTones(dishSearch.trim());
+    const q = removeVietnameseTones(deferredDishSearch.trim());
     const list = dishStats.filter((d) => {
       if (!q) return true;
       return removeVietnameseTones(`${d.name} ${d.shortName}`).includes(q);
@@ -69,7 +74,7 @@ export default function LedgerTab({
       if (dishSort === 'qty_asc') return a.qty - b.qty || a.revenue - b.revenue;
       return b.qty - a.qty || b.revenue - a.revenue;
     });
-  }, [dishStats, dishSearch, dishSort]);
+  }, [dishStats, deferredDishSearch, dishSort]);
 
   const handleExportDishesCsv = () => {
     downloadCsv(
@@ -82,7 +87,7 @@ export default function LedgerTab({
         d.revenue,
         totalDishRevenue > 0 ? ((d.revenue / totalDishRevenue) * 100).toFixed(1) : '0',
       ]),
-      `thong-ke-hang-hoa-${new Date().toISOString().slice(0, 10)}.csv`
+      `thong-ke-hang-hoa-${getTodayString()}.csv`
     );
   };
 
@@ -117,7 +122,7 @@ export default function LedgerTab({
           m.cashflowNet,
           m.isClosed ? 'Đã chốt' : 'Đang mở',
         ]),
-        `so-cai-thang-${new Date().toISOString().slice(0, 10)}.csv`
+        `so-cai-thang-${getTodayString()}.csv`
       );
     } else {
       downloadCsv(
@@ -145,7 +150,7 @@ export default function LedgerTab({
           d.totalRevenue - d.totalExpense,
           activeSheetDates.has(d.date) ? 'Chi tiết (<=60 ngày)' : 'Sổ cái lưu trữ',
         ]),
-        `so-cai-ngay-${new Date().toISOString().slice(0, 10)}.csv`
+        `so-cai-ngay-${getTodayString()}.csv`
       );
     }
   };
@@ -673,6 +678,18 @@ export default function LedgerTab({
                 </tbody>
               </table>
             </div>
+
+            {canLoadMoreDaily && onLoadMoreDaily && (
+              <div className="p-3.5 text-center border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={onLoadMoreDaily}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 text-fluid-xs font-bold transition touch-manipulation"
+                >
+                  Tải thêm các ngày cũ hơn
+                </button>
+              </div>
+            )}
           </>
         )}
       </section>

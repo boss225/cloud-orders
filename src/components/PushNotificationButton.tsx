@@ -96,16 +96,22 @@ export default function PushNotificationButton({ variant = 'navbar' }: Props) {
                     ? 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
                     : 'bg-orange-50 border-orange-200 text-orange-700 hover:bg-orange-100'
               }`
-            : `px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl border text-fluid-xs font-bold transition flex items-center gap-1 shadow-xs whitespace-nowrap ${
+            : `relative w-8 h-8 lg:w-9 lg:h-9 rounded-xl border transition inline-flex items-center justify-center shrink-0 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 ${
                 isSubscribed
-                  ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                  ? 'border-emerald-200/90 bg-emerald-50/70 hover:bg-emerald-100/80 text-emerald-700'
                   : isDenied
-                    ? 'border-red-200 bg-red-50 hover:bg-red-100 text-red-700'
-                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                    ? 'border-red-200 bg-red-50/80 hover:bg-red-100 text-red-600'
+                    : 'border-slate-200/90 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900'
               }`
         }
       >
-        <Icon className="w-3.5 h-3.5 shrink-0" />
+        <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+        {variant === 'navbar' && isSubscribed && (
+          <span
+            className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500 ring-2 ring-white"
+            aria-hidden="true"
+          />
+        )}
       </button>
 
       {isOpen &&

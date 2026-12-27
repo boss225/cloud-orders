@@ -19,6 +19,8 @@ import { BankEvent } from './bankNotification';
 import {
   archiveSheetBeforeCleanup,
   getMonthFromDate,
+  scheduleDailyLedgerSyncFromSheet,
+  settleArchivedDebtFromBankEvent,
   syncDailyLedgerFromSheet,
   syncMonthlyLedger,
 } from './ledgerSync';
@@ -168,19 +170,15 @@ export async function pushDailySheetToFirestore(
     await deleteDoc(docRef);
     knownSalesDates?.delete(sheet.date);
     unmarkDateCleanedInSession(sheet.date);
-    await syncDailyLedgerFromSheet(sheet, dishes).catch((err) =>
-      console.warn(`[Ledger] Lỗi đồng bộ sổ cái ngày ${sheet.date}:`, err)
-    );
+    scheduleDailyLedgerSyncFromSheet(sheet, dishes);
     return;
   }
 
   const savedSheet: DailySheet = { ...sheet, updatedAt: new Date().toISOString() };
   await setDoc(docRef, clean(savedSheet));
 
-  // Tự động đồng bộ sổ cái ngày (idempotent, bảo toàn phần chi phí)
-  await syncDailyLedgerFromSheet(savedSheet, dishes).catch((err) =>
-    console.warn(`[Ledger] Lỗi đồng bộ sổ cái ngày ${sheet.date}:`, err)
-  );
+  // Debounced + coalesced sync sổ cái ngày (0 lượt đọc Firestore, gộp các lần bấm +1 liên tiếp)
+  scheduleDailyLedgerSyncFromSheet(savedSheet, dishes);
 
   if (sheet.orders && sheet.orders.length > 0) {
     if (shouldRunCleanupForDate(sheet.date)) {
@@ -487,7 +485,8 @@ export async function settleOrderFromBankEvent(
       .catch((err) => console.warn('[Ledger] Đồng bộ sổ cái sau bank webhook lỗi:', err));
     return { settled: true, order: orderMeta };
   }
-  return { settled: false, reason: 'order_not_found' };
+  // Fallback: nếu đơn đã quá 60 ngày và được chuyển sang archived_debts, vẫn tự chốt chuyển khoản
+  return settleArchivedDebtFromBankEvent(paymentCode, amount);
 }
 
 // ===== Đăng ký Web Push Notifications =====
