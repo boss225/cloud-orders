@@ -12,8 +12,7 @@ import {
   RefreshCw,
   CheckCircle2,
   AlertTriangle,
-  Eye,
-  EyeOff,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
@@ -62,13 +61,14 @@ import PaymentBillModal from '@/components/PaymentBillModal';
 import OverviewTab, { FinanceOrderEntry } from '@/components/finance/OverviewTab';
 import ExpensesTab from '@/components/finance/ExpensesTab';
 import DebtsTab from '@/components/finance/DebtsTab';
-import LedgerTab from '@/components/finance/LedgerTab';
+import LedgerTab, { LedgerSubSection } from '@/components/finance/LedgerTab';
 import ExpenseModal from '@/components/finance/ExpenseModal';
 import ExpenseCategoryManagerModal from '@/components/finance/ExpenseCategoryManagerModal';
 import ArchivedDebtDetailModal from '@/components/finance/ArchivedDebtDetailModal';
 import {
   buildChartBuckets,
   FinancePeriodPreset,
+  formatVnd,
   isDateInRange,
   PeriodFilterState,
   removeVietnameseTones,
@@ -77,10 +77,15 @@ import {
 
 type FinanceTab = 'overview' | 'expenses' | 'debts' | 'ledger';
 
-const HIDE_AMOUNTS_STORAGE_KEY = 'cloud_order_finance_hide_amounts';
 const DEFAULT_ALL_TIME_EXPENSE_LIMIT = 200;
 const DEFAULT_ALL_TIME_DAILY_LIMIT = 90;
 const SCOPED_EXPENSE_LIMIT = 500;
+
+interface FinanceToastState {
+  msg: string;
+  undoLabel?: string;
+  onUndo?: () => Promise<void>;
+}
 
 export default function FinancePage() {
   const router = useRouter();
@@ -91,13 +96,14 @@ export default function FinancePage() {
     setSelectedDate,
     updateOrderInSheet,
     setOrderPaymentStatus,
+    setMultipleOrdersPaymentStatus,
   } = useOrder();
 
   const canAccessAdminData = isLoggedIn && isAdmin;
 
   // UI states
   const [activeTab, setActiveTab] = useState<FinanceTab>('overview');
-  const [hideAmounts, setHideAmounts] = useState(false);
+  const [ledgerSection, setLedgerSection] = useState<LedgerSubSection>('dishes');
   const [period, setPeriod] = useState<PeriodFilterState>(() => {
     const today = getTodayString();
     return {
@@ -155,43 +161,22 @@ export default function FinancePage() {
   const [billTarget, setBillTarget] = useState<{ date: string; orderId: string } | null>(null);
   const [selectedArchivedDebt, setSelectedArchivedDebt] = useState<ArchivedDebt | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [isBulkBusy, setIsBulkBusy] = useState(false);
   const [isRebuilding, setIsRebuilding] = useState(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<FinanceToastState | null>(null);
 
   const syncedStaleOnceRef = useRef(false);
 
-  // Load hideAmounts preference
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      const saved = window.localStorage.getItem(HIDE_AMOUNTS_STORAGE_KEY);
-      if (saved === 'true') setHideAmounts(true);
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const toggleHideAmounts = useCallback(() => {
-    setHideAmounts((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(HIDE_AMOUNTS_STORAGE_KEY, String(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
+  const showToast = useCallback((msg: string, options?: Omit<FinanceToastState, 'msg'>) => {
+    setToast({ msg, ...options });
   }, []);
 
   useEffect(() => {
-    if (!toastMsg) return;
-    const t = window.setTimeout(() => setToastMsg(null), 4000);
+    if (!toast) return;
+    const duration = toast.onUndo ? 6500 : 4000;
+    const t = window.setTimeout(() => setToast(null), duration);
     return () => window.clearTimeout(t);
-  }, [toastMsg]);
+  }, [toast]);
 
   // 1. Static / lightweight global subscriptions (categories, monthly_ledgers, unpaid archived_debts)
   useEffect(() => {
@@ -584,8 +569,13 @@ export default function FinancePage() {
   }, [resolvedRange, filteredDailyLedgers, effectiveMonthlyLedgers, allDailySheets, dishes]);
 
   // Unified Order Entries (60-day active sheets + unpaid archived_debts + on-demand paid archived_debts)
-  const { allUnpaidOrders, periodPaidOrders, totalAllTimeUnpaidAmount, hasArchivedPeriodNotice } =
-    useMemo(() => {
+  const {
+    allUnpaidOrders,
+    periodUnpaidOrders,
+    periodPaidOrders,
+    totalAllTimeUnpaidAmount,
+    hasArchivedPeriodNotice,
+  } = useMemo(() => {
       const dishMap = new Map(dishes.map((d) => [d.id, d]));
       const entries: FinanceOrderEntry[] = [];
       const seenIds = new Set<string>();
@@ -651,6 +641,9 @@ export default function FinancePage() {
       appendArchived(paidArchivedDebts);
 
       const unpaid = entries.filter((e) => !e.isPaid);
+      const unpaidInPeriod = unpaid.filter((e) =>
+        isDateInRange(e.date, resolvedRange.fromDate, resolvedRange.toDate)
+      );
       const paidInPeriod = entries.filter(
         (e) => e.isPaid && isDateInRange(e.date, resolvedRange.fromDate, resolvedRange.toDate)
       );
@@ -669,6 +662,7 @@ export default function FinancePage() {
 
       return {
         allUnpaidOrders: unpaid,
+        periodUnpaidOrders: unpaidInPeriod,
         periodPaidOrders: paidInPeriod,
         totalAllTimeUnpaidAmount: totalUnpaid,
         hasArchivedPeriodNotice: hasArchived,
@@ -785,6 +779,68 @@ export default function FinancePage() {
     [setOrderPaymentStatus, showToast, resolvedRange.fromDate, resolvedRange.toDate]
   );
 
+  const applyBulkOrderPayment = useCallback(
+    async (entries: FinanceOrderEntry[], method: PaymentMethod | null) => {
+      if (entries.length === 0) return;
+      setIsBulkBusy(true);
+      try {
+        const sheetTargets = entries
+          .filter((e) => e.source === 'sheet')
+          .map((e) => ({ date: e.date, rowId: e.id }));
+        const archivedTargets = entries.filter((e) => e.source === 'archived');
+
+        if (sheetTargets.length > 0) {
+          await setMultipleOrdersPaymentStatus(sheetTargets, method);
+        }
+
+        if (archivedTargets.length > 0) {
+          for (const entry of archivedTargets) {
+            await setArchivedDebtPaymentStatus(entry.id, method);
+          }
+          financeCache.invalidatePaidArchivedDebts();
+          const refreshed = await fetchPaidArchivedDebtsInRange(
+            resolvedRange.fromDate,
+            resolvedRange.toDate
+          );
+          setPaidArchivedDebts(refreshed);
+        }
+      } finally {
+        setIsBulkBusy(false);
+      }
+    },
+    [setMultipleOrdersPaymentStatus, resolvedRange.fromDate, resolvedRange.toDate]
+  );
+
+  const handleBulkSetOrdersPaid = useCallback(
+    async (entries: FinanceOrderEntry[], method: PaymentMethod) => {
+      if (entries.length === 0) return;
+      const totalAmount = entries.reduce((sum, e) => sum + e.totalAmount, 0);
+      const label = method === 'bank_transfer' ? 'CK' : 'TM';
+      try {
+        await applyBulkOrderPayment(entries, method);
+        showToast(
+          `Đã thu ${label} ${entries.length} đơn (${formatVnd(totalAmount)})`,
+          {
+            undoLabel: 'Hoàn tác',
+            onUndo: async () => {
+              try {
+                await applyBulkOrderPayment(entries, null);
+                showToast(`Đã hoàn tác ${entries.length} đơn về Chưa trả`);
+              } catch (err) {
+                console.error(err);
+                alert('Không thể hoàn tác hàng loạt. Vui lòng thử lại.');
+              }
+            },
+          }
+        );
+      } catch (err) {
+        console.error(err);
+        alert('Không thể cập nhật thanh toán hàng loạt. Vui lòng thử lại.');
+      }
+    },
+    [applyBulkOrderPayment, showToast]
+  );
+
   const handleOpenBill = useCallback(
     (entry: FinanceOrderEntry) => {
       if (entry.source === 'sheet') {
@@ -867,7 +923,7 @@ export default function FinancePage() {
       label: 'Công nợ',
       shortLabel: 'Công nợ',
       icon: ReceiptText,
-      badge: allUnpaidOrders.length,
+      badge: periodUnpaidOrders.length,
     },
     { id: 'ledger', label: 'Hàng hóa & Sổ cái', shortLabel: 'Sổ cái', icon: BookOpenCheck },
   ];
@@ -888,19 +944,6 @@ export default function FinancePage() {
           <p className="hidden sm:block text-fluid-xs text-slate-500 mt-0.5">
             Theo dõi doanh số, chi phí, công nợ và đối chiếu số tổng lưu vĩnh viễn
           </p>
-        </div>
-
-        {/* Mobile quick eye toggle */}
-        <div className="flex sm:hidden items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={toggleHideAmounts}
-            className="w-9 h-9 rounded-full bg-white/95 border border-slate-200/90 shadow-2xs text-slate-600 active:scale-95 flex items-center justify-center transition touch-manipulation"
-            aria-label={hideAmounts ? 'Hiện số tiền' : 'Ẩn số tiền'}
-            title={hideAmounts ? 'Hiện số tiền' : 'Ẩn số tiền'}
-          >
-            {hideAmounts ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-          </button>
         </div>
 
         {/* Desktop / iPad Tabs */}
@@ -1117,9 +1160,15 @@ export default function FinancePage() {
               topDishes={periodDishStats}
               allUnpaidOrders={allUnpaidOrders}
               totalAllTimeUnpaidAmount={totalAllTimeUnpaidAmount}
-              hideAmounts={hideAmounts}
-              onToggleHideAmounts={toggleHideAmounts}
               onGoToTab={setActiveTab}
+              onViewAllDebts={() => {
+                selectPreset('all_time');
+                setActiveTab('debts');
+              }}
+              onViewAllDishes={() => {
+                setLedgerSection('dishes');
+                setActiveTab('ledger');
+              }}
               onQuickOpenOrder={handleOpenBill}
             />
           )}
@@ -1132,7 +1181,6 @@ export default function FinancePage() {
               aggregatedCategoryStats={allTimeExpenseCategories}
               canLoadMore={canLoadMoreExpenses}
               onLoadMore={() => setAllTimeExpenseLimit((prev) => prev + 200)}
-              hideAmounts={hideAmounts}
               onAddExpense={() => {
                 setEditingExpense(null);
                 setIsExpenseModalOpen(true);
@@ -1149,15 +1197,20 @@ export default function FinancePage() {
           {activeTab === 'debts' && (
             <DebtsTab
               periodLabel={resolvedRange.label}
+              isAllTime={isAllTime}
               periodRevenue={periodTotals.totalRevenue}
               periodPaidCash={periodTotals.paidCashAmount}
               periodPaidBank={periodTotals.paidBankAmount}
-              allUnpaidOrders={allUnpaidOrders}
+              periodUnpaidOrders={periodUnpaidOrders}
+              allTimeUnpaidCount={allUnpaidOrders.length}
+              allTimeUnpaidAmount={totalAllTimeUnpaidAmount}
               periodPaidOrders={periodPaidOrders}
               hasArchivedPeriodNotice={hasArchivedPeriodNotice}
-              hideAmounts={hideAmounts}
               busyOrderId={busyOrderId}
+              isBulkBusy={isBulkBusy}
               onSetOrderPaid={handleSetOrderPaid}
+              onBulkSetOrdersPaid={handleBulkSetOrdersPaid}
+              onSelectAllTimePeriod={() => selectPreset('all_time')}
               onOpenBill={handleOpenBill}
             />
           )}
@@ -1165,13 +1218,14 @@ export default function FinancePage() {
           {activeTab === 'ledger' && (
             <LedgerTab
               periodLabel={resolvedRange.label}
+              activeSection={ledgerSection}
+              onChangeSection={setLedgerSection}
               dishStats={periodDishStats}
               dailyLedgers={effectiveDailyLedgers}
               monthlyLedgers={effectiveMonthlyLedgers}
               activeSheetDates={activeSheetDates}
               canLoadMoreDaily={canLoadMoreDailyLedgers}
               onLoadMoreDaily={() => setAllTimeDailyLimit((prev) => prev + 90)}
-              hideAmounts={hideAmounts}
               isRebuilding={isRebuilding}
               onRebuildLedgers={handleRebuildLedgers}
               onToggleCloseMonth={handleToggleCloseMonth}
@@ -1241,10 +1295,25 @@ export default function FinancePage() {
       </nav>
 
       {/* Toast Notification */}
-      {toastMsg && (
-        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-2xl bg-slate-900/95 backdrop-blur-md text-white text-fluid-xs font-bold shadow-xl flex items-center gap-2 animate-fadeIn">
+      {toast && (
+        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-2xl bg-slate-900/95 backdrop-blur-md text-white text-fluid-xs font-bold shadow-xl flex items-center gap-2.5 animate-fadeIn">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span className="truncate">{toastMsg}</span>
+          <span className="truncate">{toast.msg}</span>
+          {toast.onUndo && (
+            <button
+              type="button"
+              disabled={isBulkBusy}
+              onClick={() => {
+                const fn = toast.onUndo;
+                setToast(null);
+                if (fn) void fn();
+              }}
+              className="ml-1 px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 text-amber-300 text-fluid-2xs font-extrabold inline-flex items-center gap-1 shrink-0 transition touch-manipulation"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{toast.undoLabel || 'Hoàn tác'}</span>
+            </button>
+          )}
         </div>
       )}
 

@@ -35,7 +35,6 @@ interface Props {
   aggregatedCategoryStats?: Record<string, DailyExpenseCategoryStat>;
   canLoadMore?: boolean;
   onLoadMore?: () => void;
-  hideAmounts: boolean;
   onAddExpense: () => void;
   onEditExpense: (expense: ExpenseRecord) => void;
   onDeleteExpense: (expense: ExpenseRecord) => Promise<void>;
@@ -49,7 +48,6 @@ export default function ExpensesTab({
   aggregatedCategoryStats,
   canLoadMore = false,
   onLoadMore,
-  hideAmounts,
   onAddExpense,
   onEditExpense,
   onDeleteExpense,
@@ -263,7 +261,7 @@ export default function ExpensesTab({
             <p className="text-[11px] text-slate-500 mt-0.5">
               {periodLabel} · Tổng:{' '}
               <strong className="text-rose-600 tabular-nums">
-                {hideAmounts ? '••••••đ' : formatVnd(totalPeriodExpense)}
+                {formatVnd(totalPeriodExpense)}
               </strong>
             </p>
           </div>
@@ -310,7 +308,6 @@ export default function ExpensesTab({
           <ExpenseDonutChart
             slices={slices}
             totalAmount={totalPeriodExpense}
-            hideAmounts={hideAmounts}
             selectedCategoryId={selectedCategoryId}
             onSelectCategory={setSelectedCategoryId}
           />
@@ -345,7 +342,7 @@ export default function ExpensesTab({
                     {formatShortDateDMY(group.date)}
                   </span>
                   <span className="text-fluid-xs font-black text-rose-600 tabular-nums">
-                    -{hideAmounts ? '•••••' : formatVnd(group.total)}
+                    -{formatVnd(group.total)}
                   </span>
                 </div>
 
@@ -404,7 +401,7 @@ export default function ExpensesTab({
 
                         <div className="flex flex-col items-end gap-1.5 shrink-0">
                           <span className="text-fluid-base font-black text-slate-900 tabular-nums">
-                            {hideAmounts ? '•••••' : formatPlainVnd(exp.amount)}
+                            {formatPlainVnd(exp.amount)}
                           </span>
                           <div className="flex items-center gap-1">
                             <button

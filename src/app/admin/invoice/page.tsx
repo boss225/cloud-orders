@@ -151,7 +151,7 @@ export default function InvoicePage() {
     statusTypeRef.current = status.type;
   }, [status.type]);
 
-  // Lắng nghe realtime từ Firebase Firestore theo bộ lọc ngày (Hôm nay / Hôm qua: 100, 7 ngày: 400)
+  // Lắng nghe realtime từ Firebase Firestore theo bộ lọc ngày (Hôm nay / Hôm qua: 100, 7 ngày: 300)
   useEffect(() => {
     if (isAuthLoading) {
       setIsLoading(true);

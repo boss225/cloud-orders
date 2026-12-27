@@ -6,13 +6,11 @@ import { ChartBucket, formatCompactVnd, formatVnd } from './financeHelpers';
 interface Props {
   buckets: ChartBucket[];
   showExpense?: boolean;
-  hideAmounts?: boolean;
 }
 
 export default React.memo(function RevenueBarChart({
   buckets,
   showExpense = false,
-  hideAmounts = false,
 }: Props) {
   const gradRevId = useId();
   const gradRevActiveId = useId();
@@ -57,11 +55,11 @@ export default React.memo(function RevenueBarChart({
             </span>
             <div className="flex items-center gap-3 tabular-nums">
               <span className="font-black text-blue-600">
-                Thu: {hideAmounts ? '•••••' : formatVnd(selectedBucket.revenue)}
+                Thu: {formatVnd(selectedBucket.revenue)}
               </span>
               {showExpense && (
                 <span className="font-black text-rose-600">
-                  Chi: {hideAmounts ? '•••••' : formatVnd(selectedBucket.expense)}
+                  Chi: {formatVnd(selectedBucket.expense)}
                 </span>
               )}
             </div>
@@ -195,7 +193,7 @@ export default React.memo(function RevenueBarChart({
                   )}
 
                   {/* Top compact value */}
-                  {(isActive || count <= 5) && bucket.revenue > 0 && !hideAmounts && (
+                  {(isActive || count <= 5) && bucket.revenue > 0 && (
                     <text
                       x={centerX}
                       y={Math.max(13, revY - 6)}

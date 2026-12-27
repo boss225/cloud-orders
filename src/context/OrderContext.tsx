@@ -62,6 +62,10 @@ interface OrderContextType {
   confirmCashPayment: (rowId: string) => void;
   updateOrderInSheet: (dateStr: string, rowId: string, updates: Partial<OrderRow>) => Promise<void>;
   setOrderPaymentStatus: (dateStr: string, rowId: string, paymentMethod: PaymentMethod | null) => Promise<void>;
+  setMultipleOrdersPaymentStatus: (
+    targets: Array<{ date: string; rowId: string }>,
+    paymentMethod: PaymentMethod | null
+  ) => Promise<void>;
   // Dish & Menu actions
   addOrUpdateDish: (dish: Dish) => Promise<void>;
   deleteDish: (dishId: string) => Promise<void>;
@@ -628,6 +632,88 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     [updateOrderInSheet]
   );
 
+  // Đánh dấu đã trả (tiền mặt / chuyển khoản) hoặc hoàn tác hàng loạt theo từng ngày (gom 1 lượt ghi Firestore/ngày)
+  const setMultipleOrdersPaymentStatus = useCallback(
+    async (
+      targets: Array<{ date: string; rowId: string }>,
+      paymentMethod: PaymentMethod | null
+    ) => {
+      if (targets.length === 0) return;
+
+      const byDate = new Map<string, Set<string>>();
+      for (const item of targets) {
+        const set = byDate.get(item.date) || new Set<string>();
+        set.add(item.rowId);
+        byDate.set(item.date, set);
+      }
+
+      const tasks: Promise<void>[] = [];
+      for (const [dateStr, rowIds] of Array.from(byDate.entries())) {
+        const prevTask = sheetWriteQueueRef.current.get(dateStr) || Promise.resolve();
+        const nextTask = prevTask
+          .catch(() => {})
+          .then(async () => {
+            const targetSheet = latestSheetsByDateRef.current.get(dateStr);
+            if (!targetSheet) return;
+
+            const now = new Date().toISOString();
+            let changed = false;
+            const newOrders = targetSheet.orders.map((row) => {
+              if (!rowIds.has(row.id)) return row;
+              changed = true;
+              if (paymentMethod === null) {
+                return {
+                  ...row,
+                  isPaid: false,
+                  status: row.isDelivered ? ('delivered' as const) : ('pending' as const),
+                  paymentMethod: undefined,
+                  paidAt: undefined,
+                  paymentEventId: undefined,
+                  updatedAt: now,
+                };
+              }
+              return {
+                ...row,
+                isPaid: true,
+                status: 'paid' as const,
+                paymentMethod,
+                paidAt: now,
+                paymentEventId: undefined,
+                updatedAt: now,
+              };
+            });
+
+            if (!changed) return;
+
+            const updatedSheet: DailySheet = {
+              ...targetSheet,
+              dishIds: targetSheet.dishIds || targetSheet.morningDishIds || [],
+              morningDishIds: targetSheet.morningDishIds ?? targetSheet.dishIds ?? [],
+              afternoonDishIds: targetSheet.afternoonDishIds ?? targetSheet.dishIds ?? [],
+              orders: newOrders,
+              updatedAt: now,
+            };
+
+            latestSheetsByDateRef.current.set(dateStr, updatedSheet);
+            setAllDailySheets((prev) =>
+              prev.map((s) => (s.date === dateStr ? updatedSheet : s))
+            );
+            setDailySheet((prev) =>
+              prev && prev.date === dateStr ? updatedSheet : prev
+            );
+
+            await pushDailySheetToFirestore(updatedSheet, dishes);
+          });
+
+        sheetWriteQueueRef.current.set(dateStr, nextTask);
+        tasks.push(nextTask);
+      }
+
+      await Promise.all(tasks);
+    },
+    [dishes]
+  );
+
   // MÓN ĂN & MENU: Ghi lên Firebase
   const addOrUpdateDish = async (dish: Dish) => {
     let updated: Dish[];
@@ -812,6 +898,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         confirmCashPayment,
         updateOrderInSheet,
         setOrderPaymentStatus,
+        setMultipleOrdersPaymentStatus,
         addOrUpdateDish,
         deleteDish,
         toggleDishInDailyMenu,

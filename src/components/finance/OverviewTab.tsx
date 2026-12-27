@@ -2,8 +2,6 @@
 
 import React, { useState } from 'react';
 import {
-  Eye,
-  EyeOff,
   ChevronRight,
   Wallet,
   TrendingUp,
@@ -61,9 +59,9 @@ interface Props {
   topDishes: DailyDishStat[];
   allUnpaidOrders: FinanceOrderEntry[];
   totalAllTimeUnpaidAmount: number;
-  hideAmounts: boolean;
-  onToggleHideAmounts: () => void;
   onGoToTab: (tab: 'overview' | 'expenses' | 'debts' | 'ledger') => void;
+  onViewAllDebts?: () => void;
+  onViewAllDishes?: () => void;
   onQuickOpenOrder: (entry: FinanceOrderEntry) => void;
 }
 
@@ -74,9 +72,9 @@ export default function OverviewTab({
   topDishes,
   allUnpaidOrders,
   totalAllTimeUnpaidAmount,
-  hideAmounts,
-  onToggleHideAmounts,
   onGoToTab,
+  onViewAllDebts,
+  onViewAllDishes,
   onQuickOpenOrder,
 }: Props) {
   const [showExpenseInChart, setShowExpenseInChart] = useState(false);
@@ -124,7 +122,7 @@ export default function OverviewTab({
                 )}
               </div>
               <div className="mt-1 text-[clamp(1.65rem,7vw,2.15rem)] font-black text-blue-600 tabular-nums tracking-tight leading-none">
-                {hideAmounts ? '••••••••đ' : formatVnd(totals.totalRevenue)}
+                {formatVnd(totals.totalRevenue)}
               </div>
               <div className="mt-1 text-fluid-2xs text-slate-400 font-medium">
                 {periodLabel}
@@ -145,15 +143,6 @@ export default function OverviewTab({
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span>So chi</span>
               </button>
-              <button
-                type="button"
-                onClick={onToggleHideAmounts}
-                className="w-9 h-9 rounded-xl bg-slate-50 hover:bg-slate-100 active:scale-95 border border-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center transition touch-manipulation"
-                title={hideAmounts ? 'Hiện số tiền' : 'Ẩn số tiền'}
-                aria-label={hideAmounts ? 'Hiện số tiền' : 'Ẩn số tiền'}
-              >
-                {hideAmounts ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
             </div>
           </div>
 
@@ -163,11 +152,11 @@ export default function OverviewTab({
               <div className="min-w-0">
                 <div className="text-fluid-2xs font-semibold text-slate-500">Đã nhận</div>
                 <div className="text-[clamp(0.95rem,4.3vw,1.15rem)] font-black text-slate-900 tabular-nums truncate">
-                  {hideAmounts ? '••••••đ' : formatVnd(totals.paidTotalAmount)}
+                  {formatVnd(totals.paidTotalAmount)}
                 </div>
                 <div className="text-[11px] text-slate-500 tabular-nums mt-0.5 flex flex-wrap gap-x-2">
-                  <span>TM: {hideAmounts ? '•••' : formatPlainVnd(totals.paidCashAmount)}</span>
-                  <span>CK: {hideAmounts ? '•••' : formatPlainVnd(totals.paidBankAmount)}</span>
+                  <span>TM: {formatPlainVnd(totals.paidCashAmount)}</span>
+                  <span>CK: {formatPlainVnd(totals.paidBankAmount)}</span>
                 </div>
               </div>
 
@@ -181,7 +170,7 @@ export default function OverviewTab({
                   <ChevronRight className="w-3.5 h-3.5 text-amber-500 shrink-0 group-hover:translate-x-0.5 transition-transform" />
                 </div>
                 <div className="text-[clamp(0.95rem,4.3vw,1.15rem)] font-black text-amber-600 tabular-nums truncate">
-                  {hideAmounts ? '••••••đ' : formatVnd(totals.unpaidAmount)}
+                  {formatVnd(totals.unpaidAmount)}
                 </div>
                 <div className="text-[11px] text-slate-400 mt-0.5">
                   Đã thu: <strong className="text-emerald-600">{paidPercent}%</strong>
@@ -204,7 +193,6 @@ export default function OverviewTab({
             <RevenueBarChart
               buckets={chartBuckets}
               showExpense={showExpenseInChart}
-              hideAmounts={hideAmounts}
             />
           </div>
         </section>
@@ -227,7 +215,7 @@ export default function OverviewTab({
                   <ChevronRight className="w-4 h-4 text-slate-400 shrink-0 group-hover:translate-x-0.5 transition-transform" />
                 </div>
                 <div className="mt-1.5 text-[clamp(1.05rem,4.6vw,1.5rem)] font-black text-rose-600 tabular-nums truncate">
-                  {hideAmounts ? '••••••' : formatPlainVnd(totals.totalExpense)}
+                  {formatPlainVnd(totals.totalExpense)}
                 </div>
                 <div className="mt-0.5 text-[11px] text-slate-400">
                   {totals.expenseCount} khoản chi
@@ -245,23 +233,13 @@ export default function OverviewTab({
                     )}
                     <span className="truncate">Doanh thu − Chi</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={onToggleHideAmounts}
-                    className="p-1 -mr-1 rounded-lg text-slate-400 hover:text-slate-700 transition touch-manipulation"
-                    aria-label={hideAmounts ? 'Hiện lợi nhuận' : 'Ẩn lợi nhuận'}
-                  >
-                    {hideAmounts ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
                 </div>
                 <div
                   className={`mt-1.5 text-[clamp(1.05rem,4.6vw,1.5rem)] font-black tabular-nums truncate ${
                     isProfitPositive ? 'text-emerald-600' : 'text-rose-600'
                   }`}
                 >
-                  {hideAmounts
-                    ? '••••••'
-                    : `${totals.netProfit >= 0 ? '+' : ''}${formatPlainVnd(totals.netProfit)}`}
+                  {`${totals.netProfit >= 0 ? '+' : ''}${formatPlainVnd(totals.netProfit)}`}
                 </div>
                 <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums truncate">
                   Thực thu − Chi:{' '}
@@ -270,9 +248,7 @@ export default function OverviewTab({
                       totals.cashflowNet >= 0 ? 'text-emerald-700' : 'text-rose-600'
                     }
                   >
-                    {hideAmounts
-                      ? '•••••'
-                      : `${totals.cashflowNet >= 0 ? '+' : ''}${formatPlainVnd(totals.cashflowNet)}`}
+                    {`${totals.cashflowNet >= 0 ? '+' : ''}${formatPlainVnd(totals.cashflowNet)}`}
                   </strong>
                 </div>
               </div>
@@ -350,8 +326,7 @@ export default function OverviewTab({
                         {dish.name}
                       </div>
                       <div className="text-[11px] text-slate-400 tabular-nums">
-                        {dish.orderCount} đơn ·{' '}
-                        {hideAmounts ? '•••••' : formatVnd(dish.revenue)}
+                        {dish.orderCount} đơn · {formatVnd(dish.revenue)}
                       </div>
                     </div>
                   </div>
@@ -362,7 +337,7 @@ export default function OverviewTab({
                       </span>
                     ) : (
                       <span className="text-fluid-sm font-black text-blue-600">
-                        {hideAmounts ? '•••••' : formatVnd(dish.revenue)}
+                        {formatVnd(dish.revenue)}
                       </span>
                     )}
                   </div>
@@ -374,7 +349,7 @@ export default function OverviewTab({
           {topDishes.length > 0 && (
             <button
               type="button"
-              onClick={() => onGoToTab('ledger')}
+              onClick={() => (onViewAllDishes ? onViewAllDishes() : onGoToTab('ledger'))}
               className="mt-2 pt-3 min-h-[42px] border-t border-slate-100 text-center text-fluid-xs font-bold text-blue-600 hover:text-blue-700 active:opacity-70 transition touch-manipulation"
             >
               Xem tất cả ({topDishes.length} món)
@@ -393,7 +368,7 @@ export default function OverviewTab({
               <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                 Tổng{' '}
                 <strong className="text-amber-700">
-                  {hideAmounts ? '••••••đ' : formatVnd(totalAllTimeUnpaidAmount)}
+                  {formatVnd(totalAllTimeUnpaidAmount)}
                 </strong>{' '}
                 · {allUnpaidOrders.length} đơn · tính đến hôm nay
               </p>
@@ -433,7 +408,7 @@ export default function OverviewTab({
                       </div>
                     </div>
                     <span className="text-fluid-sm font-black text-amber-600 tabular-nums shrink-0">
-                      {hideAmounts ? '•••••' : formatVnd(entry.totalAmount)}
+                      {formatVnd(entry.totalAmount)}
                     </span>
                   </button>
                 );
@@ -444,7 +419,7 @@ export default function OverviewTab({
           {allUnpaidOrders.length > 0 && (
             <button
               type="button"
-              onClick={() => onGoToTab('debts')}
+              onClick={() => (onViewAllDebts ? onViewAllDebts() : onGoToTab('debts'))}
               className="mt-2 pt-3 min-h-[42px] border-t border-slate-100 text-center text-fluid-xs font-bold text-blue-600 hover:text-blue-700 active:opacity-70 transition touch-manipulation"
             >
               Xem tất cả công nợ ({allUnpaidOrders.length} đơn)

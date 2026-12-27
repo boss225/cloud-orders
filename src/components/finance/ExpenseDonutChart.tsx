@@ -15,7 +15,6 @@ export interface DonutSlice {
 interface Props {
   slices: DonutSlice[];
   totalAmount: number;
-  hideAmounts?: boolean;
   selectedCategoryId?: string | null;
   onSelectCategory?: (categoryId: string | null) => void;
 }
@@ -23,7 +22,6 @@ interface Props {
 export default React.memo(function ExpenseDonutChart({
   slices,
   totalAmount,
-  hideAmounts = false,
   selectedCategoryId = null,
   onSelectCategory,
 }: Props) {
@@ -92,11 +90,9 @@ export default React.memo(function ExpenseDonutChart({
         {/* Center label */}
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-2.5 pointer-events-none">
           <span className="text-sm sm:text-lg font-black text-slate-900 tabular-nums leading-tight">
-            {hideAmounts
-              ? '••••'
-              : activeSlice
-                ? formatCompactVnd(activeSlice.amount)
-                : formatCompactVnd(totalAmount)}
+            {activeSlice
+              ? formatCompactVnd(activeSlice.amount)
+              : formatCompactVnd(totalAmount)}
           </span>
           {activeSlice && (
             <span className="text-[10px] font-semibold text-slate-500 truncate max-w-[70px] sm:max-w-[92px]">
@@ -147,7 +143,7 @@ export default React.memo(function ExpenseDonutChart({
                   )}
                 </div>
                 <span className="text-fluid-xs font-bold text-slate-900 tabular-nums shrink-0">
-                  {hideAmounts ? '•••••' : formatPlainVnd(slice.amount)}
+                  {formatPlainVnd(slice.amount)}
                 </span>
               </button>
             );

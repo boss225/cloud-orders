@@ -5,6 +5,7 @@ import {
   deleteDoc,
   onSnapshot,
   getDocs,
+  getCountFromServer,
   query,
   orderBy,
   where,
@@ -30,14 +31,15 @@ export type BankEventsRangeFilter = 'today' | 'yesterday' | '7d';
 export const BANK_EVENTS_FILTER_LIMITS: Record<BankEventsRangeFilter, number> = {
   today: 100,
   yesterday: 100,
-  '7d': 400,
+  '7d': 300,
 };
 
 export const MAX_ACTIVE_SALES_DAYS = 60;
 const CLEANED_SALES_DATES_STORAGE_KEY = 'cloud_order_cleaned_sales_dates';
 const BANK_EVENTS_COLLECTION = 'bank_events';
 const PUSH_SUBSCRIPTIONS_COLLECTION = 'push_subscriptions';
-export const MAX_BANK_EVENTS = 500;
+export const MAX_BANK_EVENTS = 300;
+const BANK_EVENTS_PRUNE_BUFFER = 20;
 const BATCH_LIMIT = 450;
 
 // Theo dõi các ngày đã có đơn từ listener và các ngày đã chạy cleanup trong phiên
@@ -314,10 +316,39 @@ async function cleanupOldSalesDays(dishes?: Dish[]): Promise<void> {
 }
 
 // ===== Biến động số dư (Bank Webhook Events) =====
+async function cleanupOldBankEvents(): Promise<void> {
+  const { db } = getFirebaseInstance();
+  if (!db) return;
+
+  const col = collection(db, BANK_EVENTS_COLLECTION);
+  const countSnap = await getCountFromServer(col);
+  const total = countSnap.data().count;
+  if (total <= MAX_BANK_EVENTS + BANK_EVENTS_PRUNE_BUFFER) return;
+
+  let remaining = total - MAX_BANK_EVENTS;
+  while (remaining > 0) {
+    const batchSize = Math.min(remaining, BATCH_LIMIT);
+    const oldestSnap = await getDocs(
+      query(col, orderBy('receivedAt', 'asc'), limit(batchSize))
+    );
+    if (oldestSnap.empty) break;
+
+    const batch = writeBatch(db);
+    oldestSnap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+
+    remaining -= oldestSnap.docs.length;
+    if (oldestSnap.docs.length < batchSize) break;
+  }
+}
+
 export async function saveBankEventToFirestore(event: BankEvent): Promise<void> {
   const { db } = getFirebaseInstance();
   if (!db) throw new Error('Firebase chưa được cấu hình');
   await setDoc(doc(db, BANK_EVENTS_COLLECTION, event.id), clean(event));
+  await cleanupOldBankEvents().catch((err) => {
+    console.warn(`[Firebase] Lỗi dọn dẹp ${MAX_BANK_EVENTS} biến động số dư:`, err);
+  });
 }
 
 export async function hasRecentBankEventHash(contentHash: string, windowMs: number): Promise<boolean> {

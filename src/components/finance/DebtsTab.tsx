@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useDeferredValue, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Banknote,
@@ -11,6 +11,8 @@ import {
   Clock,
   Archive,
   Download,
+  ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import { PaymentMethod } from '@/types';
 import { getTodayString } from '@/lib/utils';
@@ -26,29 +28,39 @@ import {
 
 interface Props {
   periodLabel: string;
+  isAllTime: boolean;
   periodRevenue: number;
   periodPaidCash: number;
   periodPaidBank: number;
-  allUnpaidOrders: FinanceOrderEntry[];
+  periodUnpaidOrders: FinanceOrderEntry[];
+  allTimeUnpaidCount: number;
+  allTimeUnpaidAmount: number;
   periodPaidOrders: FinanceOrderEntry[];
   hasArchivedPeriodNotice?: boolean;
-  hideAmounts: boolean;
   busyOrderId: string | null;
+  isBulkBusy?: boolean;
   onSetOrderPaid: (entry: FinanceOrderEntry, method: PaymentMethod | null) => Promise<void>;
+  onBulkSetOrdersPaid: (entries: FinanceOrderEntry[], method: PaymentMethod) => Promise<void>;
+  onSelectAllTimePeriod?: () => void;
   onOpenBill: (entry: FinanceOrderEntry) => void;
 }
 
 export default function DebtsTab({
   periodLabel,
+  isAllTime,
   periodRevenue,
   periodPaidCash,
   periodPaidBank,
-  allUnpaidOrders,
+  periodUnpaidOrders,
+  allTimeUnpaidCount,
+  allTimeUnpaidAmount,
   periodPaidOrders,
   hasArchivedPeriodNotice = false,
-  hideAmounts,
   busyOrderId,
+  isBulkBusy = false,
   onSetOrderPaid,
+  onBulkSetOrdersPaid,
+  onSelectAllTimePeriod,
   onOpenBill,
 }: Props) {
   const [subTab, setSubTab] = useState<'unpaid' | 'paid'>('unpaid');
@@ -56,14 +68,19 @@ export default function DebtsTab({
   const deferredSearch = useDeferredValue(searchQuery);
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'amount_desc'>('date_desc');
   const [paidMethodFilter, setPaidMethodFilter] = useState<'all' | 'cash' | 'bank_transfer'>('all');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkMethod, setBulkMethod] = useState<PaymentMethod | null>(null);
 
-  const totalUnpaidAllTime = useMemo(
-    () => allUnpaidOrders.reduce((s, o) => s + o.totalAmount, 0),
-    [allUnpaidOrders]
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  const lastToggledIdRef = useRef<string | null>(null);
+
+  const totalPeriodUnpaid = useMemo(
+    () => periodUnpaidOrders.reduce((s, o) => s + o.totalAmount, 0),
+    [periodUnpaidOrders]
   );
 
   const filteredList = useMemo(() => {
-    const base = subTab === 'unpaid' ? allUnpaidOrders : periodPaidOrders;
+    const base = subTab === 'unpaid' ? periodUnpaidOrders : periodPaidOrders;
     const q = removeVietnameseTones(deferredSearch.trim());
 
     const filtered = base.filter((entry) => {
@@ -90,7 +107,113 @@ export default function DebtsTab({
       }
       return b.date.localeCompare(a.date) || b.stt - a.stt;
     });
-  }, [subTab, allUnpaidOrders, periodPaidOrders, deferredSearch, sortBy, paidMethodFilter]);
+  }, [subTab, periodUnpaidOrders, periodPaidOrders, deferredSearch, sortBy, paidMethodFilter]);
+
+  // Clear selection when leaving unpaid sub-tab or when period changes
+  useEffect(() => {
+    if (subTab !== 'unpaid') {
+      setSelectedIds(new Set());
+      lastToggledIdRef.current = null;
+    }
+  }, [subTab]);
+
+  // Keep selectedIds pruned to currently unpaid orders in this period
+  useEffect(() => {
+    const validIds = new Set(periodUnpaidOrders.map((e) => e.id));
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of Array.from(prev)) {
+        if (validIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [periodUnpaidOrders]);
+
+  // Only operate on currently visible unpaid orders so hidden/filtered-out rows are never affected
+  const selectedEntries = useMemo(() => {
+    if (subTab !== 'unpaid' || selectedIds.size === 0) return [];
+    return filteredList.filter((e) => !e.isPaid && selectedIds.has(e.id));
+  }, [subTab, filteredList, selectedIds]);
+
+  const selectedTotalAmount = useMemo(
+    () => selectedEntries.reduce((sum, e) => sum + e.totalAmount, 0),
+    [selectedEntries]
+  );
+
+  const allVisibleSelected =
+    subTab === 'unpaid' &&
+    filteredList.length > 0 &&
+    selectedEntries.length === filteredList.length;
+  const someVisibleSelected = selectedEntries.length > 0 && !allVisibleSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  const handleToggleSelectAll = () => {
+    if (isBulkBusy) return;
+    if (allVisibleSelected) {
+      const visibleIds = new Set(filteredList.map((e) => e.id));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of Array.from(visibleIds)) next.delete(id);
+        return next;
+      });
+    } else {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const e of filteredList) next.add(e.id);
+        return next;
+      });
+    }
+  };
+
+  const handleToggleRow = (entryId: string, shiftKey = false) => {
+    if (isBulkBusy) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      const willSelect = !next.has(entryId);
+
+      if (shiftKey && lastToggledIdRef.current) {
+        const startIdx = filteredList.findIndex((e) => e.id === lastToggledIdRef.current);
+        const endIdx = filteredList.findIndex((e) => e.id === entryId);
+        if (startIdx !== -1 && endIdx !== -1) {
+          const [from, to] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+          for (let i = from; i <= to; i++) {
+            const id = filteredList[i].id;
+            if (willSelect) next.add(id);
+            else next.delete(id);
+          }
+          return next;
+        }
+      }
+
+      if (willSelect) next.add(entryId);
+      else next.delete(entryId);
+      return next;
+    });
+    lastToggledIdRef.current = entryId;
+  };
+
+  const handleBulkCollect = async (method: PaymentMethod) => {
+    if (isBulkBusy || selectedEntries.length === 0) return;
+    setBulkMethod(method);
+    try {
+      await onBulkSetOrdersPaid(selectedEntries, method);
+      setSelectedIds(new Set());
+      lastToggledIdRef.current = null;
+    } finally {
+      setBulkMethod(null);
+    }
+  };
 
   const handleExportCsv = () => {
     downloadCsv(
@@ -120,22 +243,39 @@ export default function DebtsTab({
     );
   };
 
+  const hasOtherPeriodUnpaid = !isAllTime && allTimeUnpaidCount > periodUnpaidOrders.length;
+
   return (
     <div className="space-y-3.5 sm:space-y-4">
       {/* Mobile-first compact KPI grid: Hero Debt card on top + 2-col Revenue/Paid below; 3-col on desktop */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-        <div className="col-span-2 sm:col-span-1 sm:order-3 rounded-[20px] bg-gradient-to-br from-amber-50 to-orange-50/90 border border-amber-200/90 shadow-xs p-3.5 sm:p-4 flex items-center justify-between sm:block">
-          <div>
-            <div className="text-[11px] sm:text-fluid-2xs font-bold text-amber-800">
-              Đang nợ · tính đến hôm nay
+        <div className="col-span-2 sm:col-span-1 sm:order-3 rounded-[20px] bg-gradient-to-br from-amber-50 to-orange-50/90 border border-amber-200/90 shadow-xs p-3.5 sm:p-4 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between sm:block gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] sm:text-fluid-2xs font-bold text-amber-800 truncate">
+                {isAllTime ? 'Đang nợ · Toàn thời gian' : `Đang nợ kỳ · ${periodLabel}`}
+              </div>
+              <div className="mt-0.5 sm:mt-1 text-2xl sm:text-xl font-black text-amber-700 tabular-nums leading-tight">
+                {formatVnd(totalPeriodUnpaid)}
+              </div>
             </div>
-            <div className="mt-0.5 sm:mt-1 text-2xl sm:text-xl font-black text-amber-700 tabular-nums leading-tight">
-              {hideAmounts ? '••••••đ' : formatVnd(totalUnpaidAllTime)}
+            <div className="sm:mt-0.5 px-2.5 py-1 sm:p-0 rounded-full bg-amber-100/90 sm:bg-transparent text-xs sm:text-fluid-2xs text-amber-800 font-bold tabular-nums shrink-0">
+              {periodUnpaidOrders.length} đơn nợ
             </div>
           </div>
-          <div className="sm:mt-0.5 px-2.5 py-1 sm:p-0 rounded-full bg-amber-100/90 sm:bg-transparent text-xs sm:text-fluid-2xs text-amber-800 font-bold tabular-nums shrink-0">
-            {allUnpaidOrders.length} đơn nợ
-          </div>
+
+          {hasOtherPeriodUnpaid && onSelectAllTimePeriod && (
+            <button
+              type="button"
+              onClick={onSelectAllTimePeriod}
+              className="mt-0.5 inline-flex items-center gap-0.5 text-[11px] font-bold text-amber-800/90 hover:text-amber-950 underline decoration-amber-400/80 underline-offset-2 self-start transition touch-manipulation"
+            >
+              <span className="tabular-nums">
+                Tất cả kỳ: {allTimeUnpaidCount} đơn ({formatVnd(allTimeUnpaidAmount)})
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          )}
         </div>
 
         <div className="sm:order-1 finance-card rounded-[20px] p-3.5 sm:p-4 min-w-0">
@@ -143,7 +283,7 @@ export default function DebtsTab({
             Doanh thu kỳ
           </div>
           <div className="mt-1 text-[clamp(0.95rem,4.2vw,1.25rem)] font-black text-blue-600 tabular-nums truncate">
-            {hideAmounts ? '••••••đ' : formatVnd(periodRevenue)}
+            {formatVnd(periodRevenue)}
           </div>
           <div className="mt-0.5 text-[10px] text-slate-400 truncate">{periodLabel}</div>
         </div>
@@ -153,17 +293,16 @@ export default function DebtsTab({
             Đã thu kỳ
           </div>
           <div className="mt-1 text-[clamp(0.95rem,4.2vw,1.25rem)] font-black text-emerald-600 tabular-nums truncate">
-            {hideAmounts ? '••••••đ' : formatVnd(periodPaidCash + periodPaidBank)}
+            {formatVnd(periodPaidCash + periodPaidBank)}
           </div>
           <div className="mt-0.5 text-[10px] text-slate-500 tabular-nums truncate">
-            TM {hideAmounts ? '••' : formatPlainVnd(periodPaidCash)} · CK{' '}
-            {hideAmounts ? '••' : formatPlainVnd(periodPaidBank)}
+            TM {formatPlainVnd(periodPaidCash)} · CK {formatPlainVnd(periodPaidBank)}
           </div>
         </div>
       </div>
 
-      {/* Sub-tabs & Controls */}
-      <section className="finance-card rounded-[22px] overflow-hidden">
+      {/* Sub-tabs & Controls (overflow-clip preserves rounded corners without breaking sticky bar) */}
+      <section className="finance-card rounded-[22px] overflow-clip">
         <div className="p-3.5 sm:p-4 border-b border-slate-100 space-y-2.5 sm:space-y-3">
           <div className="flex items-center justify-between gap-2">
             {/* Unpaid / Paid segmented switcher (full-width on mobile) */}
@@ -180,7 +319,7 @@ export default function DebtsTab({
                 <Clock className="w-3.5 h-3.5 shrink-0" />
                 <span>Đang nợ</span>
                 <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black tabular-nums">
-                  {allUnpaidOrders.length}
+                  {periodUnpaidOrders.length}
                 </span>
               </button>
               <button
@@ -256,6 +395,95 @@ export default function DebtsTab({
           </div>
         </div>
 
+        {/* Sticky Bulk Selection & Quick Collect Bar (Unpaid sub-tab) */}
+        {subTab === 'unpaid' && filteredList.length > 0 && (
+          <div
+            className={`sticky top-[102px] sm:top-[56px] z-20 px-3.5 sm:px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 transition-colors ${
+              selectedEntries.length > 0
+                ? 'bg-blue-50/95 backdrop-blur-md border-blue-200/80 shadow-xs'
+                : 'bg-slate-50/95 backdrop-blur-sm border-slate-100'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <label className="min-h-[34px] inline-flex items-center gap-2.5 cursor-pointer select-none touch-manipulation">
+                <input
+                  ref={selectAllRef}
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={handleToggleSelectAll}
+                  disabled={isBulkBusy}
+                  aria-label={
+                    allVisibleSelected
+                      ? 'Bỏ chọn tất cả đơn đang hiển thị'
+                      : 'Chọn tất cả đơn đang hiển thị'
+                  }
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 accent-blue-600 cursor-pointer disabled:opacity-50"
+                />
+                {selectedEntries.length > 0 ? (
+                  <span className="text-fluid-xs font-extrabold text-slate-900 tabular-nums">
+                    Đã chọn {selectedEntries.length}/{filteredList.length}
+                    <span className="ml-1.5 text-amber-700">
+                      · {formatVnd(selectedTotalAmount)}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="text-fluid-xs font-bold text-slate-700 tabular-nums">
+                    Chọn tất cả ({filteredList.length} đơn)
+                  </span>
+                )}
+              </label>
+
+              {selectedEntries.length > 0 && !isBulkBusy && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedIds(new Set());
+                    lastToggledIdRef.current = null;
+                  }}
+                  className="text-[11px] font-bold text-slate-500 hover:text-slate-800 underline underline-offset-2 transition touch-manipulation shrink-0"
+                >
+                  Bỏ chọn
+                </button>
+              )}
+            </div>
+
+            {selectedEntries.length > 0 ? (
+              <div className="w-full sm:w-auto grid grid-cols-2 sm:flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isBulkBusy}
+                  onClick={() => handleBulkCollect('cash')}
+                  className="min-h-[38px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60 text-white text-fluid-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition touch-manipulation"
+                >
+                  {isBulkBusy && bulkMethod === 'cash' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Banknote className="w-3.5 h-3.5" />
+                  )}
+                  <span>Thu TM ({selectedEntries.length})</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBulkBusy}
+                  onClick={() => handleBulkCollect('bank_transfer')}
+                  className="min-h-[38px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-60 text-white text-fluid-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition touch-manipulation"
+                >
+                  {isBulkBusy && bulkMethod === 'bank_transfer' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CreditCard className="w-3.5 h-3.5" />
+                  )}
+                  <span>Thu CK ({selectedEntries.length})</span>
+                </button>
+              </div>
+            ) : (
+              <span className="hidden sm:inline text-[11px] font-medium text-slate-400">
+                Tick chọn nhiều đơn để Thu TM / Thu CK nhanh
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Notice when viewing Paid tab across archived >60-day range */}
         {subTab === 'paid' && hasArchivedPeriodNotice && (
           <div className="px-3.5 sm:px-4 py-2.5 bg-blue-50/80 border-b border-blue-100 text-[11px] sm:text-fluid-2xs text-blue-800">
@@ -265,15 +493,28 @@ export default function DebtsTab({
 
         {/* Orders List (1 row = 1 order, thumb-friendly mobile action bar) */}
         {filteredList.length === 0 ? (
-          <div className="py-12 text-center text-fluid-xs text-slate-400">
-            {subTab === 'unpaid'
-              ? 'Không có đơn nợ nào phù hợp 🎉'
-              : 'Chưa có đơn đã thanh toán nào trong kỳ này'}
+          <div className="py-12 px-4 text-center space-y-2">
+            <div className="text-fluid-xs text-slate-400">
+              {subTab === 'unpaid'
+                ? `Không có đơn nợ nào trong ${isAllTime ? 'toàn thời gian' : periodLabel} 🎉`
+                : 'Chưa có đơn đã thanh toán nào trong kỳ này'}
+            </div>
+            {subTab === 'unpaid' && hasOtherPeriodUnpaid && onSelectAllTimePeriod && !searchQuery.trim() && (
+              <button
+                type="button"
+                onClick={onSelectAllTimePeriod}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-fluid-xs font-bold transition touch-manipulation"
+              >
+                <span>Xem {allTimeUnpaidCount} đơn nợ ở các kỳ khác</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
             {filteredList.map((entry) => {
-              const isBusy = busyOrderId === entry.id;
+              const isBusy = isBulkBusy || busyOrderId === entry.id;
+              const isSelected = !entry.isPaid && selectedIds.has(entry.id);
               const title =
                 [entry.customerName, entry.roomOrAddress].filter(Boolean).join(' · ') ||
                 `Đơn #${entry.stt}`;
@@ -281,69 +522,112 @@ export default function DebtsTab({
               return (
                 <div
                   key={`${entry.source}-${entry.id}`}
-                  className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition"
+                  className={`p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                    isSelected
+                      ? 'bg-blue-50/55 hover:bg-blue-50/80'
+                      : 'hover:bg-slate-50/70'
+                  }`}
                 >
-                  {/* Top row on mobile: Title + Amount side-by-side */}
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-fluid-sm sm:text-base font-black text-slate-900 leading-snug break-words">
-                          {title}
+                  {/* Left: Optional Checkbox + Order Info */}
+                  <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
+                    {!entry.isPaid && (
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        aria-label={`Chọn đơn ${title}`}
+                        disabled={isBulkBusy}
+                        onClick={(e) => handleToggleRow(entry.id, e.shiftKey)}
+                        className="mt-0.5 -ml-1.5 w-9 h-9 rounded-xl flex items-center justify-center hover:bg-slate-200/60 active:scale-95 disabled:opacity-40 shrink-0 transition touch-manipulation"
+                      >
+                        <span
+                          className={`w-[18px] h-[18px] rounded-[5px] border-2 flex items-center justify-center transition ${
+                            isSelected
+                              ? 'bg-blue-600 border-blue-600 text-white'
+                              : 'bg-white border-slate-300'
+                          }`}
+                        >
+                          {isSelected && (
+                            <svg
+                              viewBox="0 0 12 12"
+                              className="w-3 h-3"
+                              fill="none"
+                              aria-hidden="true"
+                            >
+                              <path
+                                d="M2.5 6.2L4.9 8.6L9.5 3.6"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                          )}
+                        </span>
+                      </button>
+                    )}
+
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-fluid-sm sm:text-base font-black text-slate-900 leading-snug break-words">
+                            {title}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-bold tabular-nums">
+                              {formatShortDateDMY(entry.date)} ·{' '}
+                              {entry.session === 'afternoon' ? '🌙 Chiều' : '☀️ Sáng'}
+                            </span>
+                            {entry.source === 'archived' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-purple-50 text-purple-700 border border-purple-200 text-[11px] font-bold">
+                                <Archive className="w-3 h-3" />
+                                &gt;60 ngày
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-bold tabular-nums">
-                            {formatShortDateDMY(entry.date)} ·{' '}
-                            {entry.session === 'afternoon' ? '🌙 Chiều' : '☀️ Sáng'}
+
+                        {/* Mobile prominent amount right-aligned on header row */}
+                        <span
+                          className={`sm:hidden text-base font-black tabular-nums shrink-0 ${
+                            entry.isPaid ? 'text-emerald-600' : 'text-amber-600'
+                          }`}
+                        >
+                          {formatVnd(entry.totalAmount)}
+                        </span>
+                      </div>
+
+                      <div className="text-fluid-xs text-slate-600 line-clamp-2">
+                        {entry.itemsSummary || 'Không có món'}
+                      </div>
+
+                      {entry.isPaid && (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold ${
+                              entry.paymentMethod === 'bank_transfer'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            }`}
+                          >
+                            {entry.paymentMethod === 'bank_transfer' ? (
+                              <>
+                                <CreditCard className="w-3 h-3" /> Chuyển khoản
+                              </>
+                            ) : (
+                              <>
+                                <Banknote className="w-3 h-3" /> Tiền mặt
+                              </>
+                            )}
                           </span>
-                          {entry.source === 'archived' && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-purple-50 text-purple-700 border border-purple-200 text-[11px] font-bold">
-                              <Archive className="w-3 h-3" />
-                              &gt;60 ngày
+                          {entry.paidAt && (
+                            <span className="text-slate-400 tabular-nums">
+                              Trả lúc: {formatTimeVN(entry.paidAt)}
                             </span>
                           )}
                         </div>
-                      </div>
-
-                      {/* Mobile prominent amount right-aligned on header row */}
-                      <span
-                        className={`sm:hidden text-base font-black tabular-nums shrink-0 ${
-                          entry.isPaid ? 'text-emerald-600' : 'text-amber-600'
-                        }`}
-                      >
-                        {hideAmounts ? '••••••đ' : formatVnd(entry.totalAmount)}
-                      </span>
+                      )}
                     </div>
-
-                    <div className="text-fluid-xs text-slate-600 line-clamp-2">
-                      {entry.itemsSummary || 'Không có món'}
-                    </div>
-
-                    {entry.isPaid && (
-                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold ${
-                            entry.paymentMethod === 'bank_transfer'
-                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          }`}
-                        >
-                          {entry.paymentMethod === 'bank_transfer' ? (
-                            <>
-                              <CreditCard className="w-3 h-3" /> Chuyển khoản
-                            </>
-                          ) : (
-                            <>
-                              <Banknote className="w-3 h-3" /> Tiền mặt
-                            </>
-                          )}
-                        </span>
-                        {entry.paidAt && (
-                          <span className="text-slate-400 tabular-nums">
-                            Trả lúc: {formatTimeVN(entry.paidAt)}
-                          </span>
-                        )}
-                      </div>
-                    )}
                   </div>
 
                   {/* Desktop Amount + Mobile/Desktop Quick Actions */}
@@ -353,7 +637,7 @@ export default function DebtsTab({
                         entry.isPaid ? 'text-emerald-600' : 'text-amber-600'
                       }`}
                     >
-                      {hideAmounts ? '••••••đ' : formatVnd(entry.totalAmount)}
+                      {formatVnd(entry.totalAmount)}
                     </span>
 
                     {!entry.isPaid ? (
