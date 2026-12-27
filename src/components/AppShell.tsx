@@ -24,6 +24,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const isAdminRoute = pathname === '/admin' || pathname.startsWith('/admin/');
   const isAdminOrderPage = pathname === '/admin';
+  const isAdminFinancePage = pathname === '/admin/finance';
 
   return (
     <AuthProvider>
@@ -32,7 +33,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           {isAdminRoute ? (
             <AuthGate>
               <div
-                className={`flex flex-col bg-slate-50 selection:bg-orange-500 selection:text-white ${
+                className={`flex flex-col selection:bg-orange-500 selection:text-white ${
+                  isAdminFinancePage ? 'finance-canvas min-h-dvh' : 'bg-slate-50'
+                } ${
                   isAdminOrderPage ? 'app-shell-locked' : 'min-h-dvh'
                 }`}
               >
@@ -42,15 +45,21 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                   className={`flex-1 flex flex-col min-h-0 ${
                     isAdminOrderPage
                       ? 'overflow-hidden pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]'
-                      : 'pb-16'
+                      : isAdminFinancePage
+                        ? 'pb-0 sm:pb-10'
+                        : 'pb-16'
                   }`}
                 >
                   {children}
                 </main>
 
-                {/* Chỉ hiển thị footer ở các trang phụ trong Admin */}
+                {/* Chỉ hiển thị footer ở các trang phụ trong Admin (ẩn trên mobile ở trang Thu chi để nhường bottom tab bar) */}
                 {!isAdminOrderPage && (
-                  <footer className="py-4 sm:py-6 border-t border-slate-200/80 bg-white text-center text-fluid-xs text-slate-500">
+                  <footer
+                    className={`py-4 sm:py-6 border-t border-slate-200/80 bg-white text-center text-fluid-xs text-slate-500 ${
+                      isAdminFinancePage ? 'hidden sm:block' : ''
+                    }`}
+                  >
                     <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
                       <p>
                         <strong>Cloud Order</strong> &bull; Hệ thống Sheet Order món ăn hàng ngày

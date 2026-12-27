@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { useOrder } from "@/context/OrderContext";
-import { getTodayString, formatDateVN } from "@/lib/utils";
+import { getTodayString, formatDateVN, formatCurrency } from "@/lib/utils";
 import { MAX_ACTIVE_SALES_DAYS } from "@/lib/firestoreSync";
 import PushNotificationButton from "@/components/PushNotificationButton";
 import {
@@ -158,47 +158,59 @@ export default function Navbar() {
               >
                 <span>Invoice</span>
               </Link>
+              <Link
+                href="/admin/finance"
+                className={`px-2 py-1 sm:px-3 sm:py-1.5 rounded-xl text-fluid-xs font-bold transition flex items-center gap-1 sm:gap-1.5 ${
+                  pathname === "/admin/finance"
+                    ? "bg-orange-50 text-orange-700"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <span>Thu chi</span>
+              </Link>
             </nav>
           </div>
 
-          {/* Center: Date Picker */}
-          <div className="flex items-center gap-0.5 sm:gap-1 bg-slate-100 p-0.5 sm:p-1 rounded-xl text-fluid-xs shrink-0">
-            <button
-              onClick={() => handleDateChange(-1)}
-              className="w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg text-slate-700 hover:bg-white transition font-bold"
-              title="Ngày trước"
-            >
-              &larr;
-            </button>
-
-            <div className="flex items-center gap-1 px-0.5 sm:px-1 font-bold text-slate-800">
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) =>
-                  e.target.value && setSelectedDate(e.target.value)
-                }
-                className="bg-transparent text-fluid-xs font-bold outline-none cursor-pointer"
-              />
-            </div>
-
-            <button
-              onClick={() => handleDateChange(1)}
-              className="w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg text-slate-700 hover:bg-white transition font-bold"
-              title="Ngày sau"
-            >
-              &rarr;
-            </button>
-
-            {!isToday && (
+          {/* Center: Date Picker (ẩn ở trang Thu chi vì trang đã có bộ lọc kỳ riêng) */}
+          {pathname !== "/admin/finance" && (
+            <div className="flex items-center gap-0.5 sm:gap-1 bg-slate-100 p-0.5 sm:p-1 rounded-xl text-fluid-xs shrink-0">
               <button
-                onClick={() => setSelectedDate(getTodayString())}
-                className="ml-0.5 sm:ml-1 px-1.5 sm:px-2 py-0.5 rounded-lg bg-orange-500 text-white text-fluid-2xs font-bold"
+                onClick={() => handleDateChange(-1)}
+                className="w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg text-slate-700 hover:bg-white transition font-bold"
+                title="Ngày trước"
               >
-                Hôm nay
+                &larr;
               </button>
-            )}
-          </div>
+
+              <div className="flex items-center gap-1 px-0.5 sm:px-1 font-bold text-slate-800">
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) =>
+                    e.target.value && setSelectedDate(e.target.value)
+                  }
+                  className="bg-transparent text-fluid-xs font-bold outline-none cursor-pointer"
+                />
+              </div>
+
+              <button
+                onClick={() => handleDateChange(1)}
+                className="w-6 h-6 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg text-slate-700 hover:bg-white transition font-bold"
+                title="Ngày sau"
+              >
+                &rarr;
+              </button>
+
+              {!isToday && (
+                <button
+                  onClick={() => setSelectedDate(getTodayString())}
+                  className="ml-0.5 sm:ml-1 px-1.5 sm:px-2 py-0.5 rounded-lg bg-orange-500 text-white text-fluid-2xs font-bold"
+                >
+                  Hôm nay
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Right Tools */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -319,13 +331,7 @@ export default function Navbar() {
                         <span className="font-semibold truncate text-fluid-xs">
                           {formatDateVN(item.date)}
                         </span>
-                        <span className="text-fluid-2xs text-slate-400 font-mono">
-                          {item.date}
-                        </span>
-                      </button>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-fluid-2xs font-bold">
+                        <span className="text-fluid-2xs text-slate-600 font-bold tabular-nums">
                           {item.orderCount}
                           {(item.morningOrderCount !== undefined ||
                             item.afternoonOrderCount !== undefined) && (
@@ -334,6 +340,12 @@ export default function Navbar() {
                               {item.afternoonOrderCount || 0})
                             </span>
                           )}
+                        </span>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="px-1 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-fluid-2xs font-bold tabular-nums whitespace-nowrap">
+                          {formatCurrency(item.totalRevenue)}
                         </span>
 
                         <button
@@ -354,7 +366,7 @@ export default function Navbar() {
                               deleteDailySheet(item.date);
                             }
                           }}
-                          className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
+                          className="rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
                           title={
                             !isAdmin
                               ? "Cần đăng nhập Admin để xóa"
@@ -371,8 +383,7 @@ export default function Navbar() {
             </div>
 
             <div className="pt-2 mt-1 border-t border-slate-100 text-fluid-2xs text-slate-400 px-1 leading-tight">
-              💡 Hệ thống tự động lưu {MAX_ACTIVE_SALES_DAYS} ngày có đơn gần nhất. Ngày thứ {MAX_ACTIVE_SALES_DAYS + 1} sẽ tự
-              động xóa ngày thứ 1.
+              💡 Chi tiết đơn lưu {MAX_ACTIVE_SALES_DAYS} ngày gần nhất. Trước khi dọn ngày cũ nhất, hệ thống tự động chốt số tổng vào <strong>Sổ cái</strong> &amp; giữ lại đơn chưa trả.
             </div>
           </div>,
           document.body,

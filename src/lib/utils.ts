@@ -164,15 +164,42 @@ export function generateKitchenSummary(
   return text;
 }
 
+export function buildOrderUnitPrices(
+  items: Record<string, number> | undefined,
+  dishesMap: Map<string, Dish>,
+  existingUnitPrices?: Record<string, number>
+): Record<string, number> {
+  const result: Record<string, number> = {};
+  if (!items) return result;
+  Object.entries(items).forEach(([dishId, rawQty]) => {
+    const qty = roundQuantity(Number(rawQty));
+    if (qty <= 0) return;
+    const existing = existingUnitPrices?.[dishId];
+    if (typeof existing === 'number' && Number.isFinite(existing) && existing >= 0) {
+      result[dishId] = Math.round(existing);
+    } else {
+      const dish = dishesMap.get(dishId);
+      if (dish) {
+        result[dishId] = Math.max(0, Math.round(Number(dish.price) || 0));
+      }
+    }
+  });
+  return result;
+}
+
 export function calculateOrderTotal(
-  order: Pick<OrderRow, "items" | "discountAmount" | "shippingAmount">,
+  order: Pick<OrderRow, "items" | "unitPrices" | "discountAmount" | "shippingAmount">,
   dishesMap: Map<string, Dish>
 ): { subtotal: number; shipping: number; discount: number; total: number } {
   const subtotal = Math.round(
     Object.entries(order.items || {}).reduce((sum, [dishId, rawQty]) => {
       const qty = roundQuantity(Number(rawQty));
       if (qty <= 0) return sum;
-      const price = dishesMap.get(dishId)?.price || 0;
+      const snapshotPrice = order.unitPrices?.[dishId];
+      const price =
+        typeof snapshotPrice === 'number' && Number.isFinite(snapshotPrice)
+          ? snapshotPrice
+          : dishesMap.get(dishId)?.price || 0;
       return sum + qty * price;
     }, 0)
   );

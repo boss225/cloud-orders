@@ -58,8 +58,12 @@ export default function PaymentBillModal({
       .map(([dishId, rawQty]) => {
         const qty = roundQuantity(Number(rawQty));
         const dish = dishMap.get(dishId);
+        const unitPrice =
+          typeof order.unitPrices?.[dishId] === "number"
+            ? order.unitPrices[dishId]
+            : dish?.price || 0;
         return qty > 0
-          ? { dishId, qty, name: dish?.name || dishId, price: dish?.price || 0 }
+          ? { dishId, qty, name: dish?.name || dishId, price: unitPrice }
           : null;
       })
       .filter((line): line is NonNullable<typeof line> => Boolean(line));

@@ -16,6 +16,12 @@ import { getFirebaseInstance } from './firebase';
 import { DailySheet, Dish, OrderRow, StoredPushSubscription } from '@/types';
 import { getOrderPaymentCode } from '@/lib/payment';
 import { BankEvent } from './bankNotification';
+import {
+  archiveSheetBeforeCleanup,
+  getMonthFromDate,
+  syncDailyLedgerFromSheet,
+  syncMonthlyLedger,
+} from './ledgerSync';
 
 export type BankEventsRangeFilter = 'today' | 'yesterday' | '7d';
 
@@ -146,7 +152,10 @@ export function subscribeDishes(
 }
 
 // ===== Sheet theo ngày =====
-export async function pushDailySheetToFirestore(sheet: DailySheet): Promise<void> {
+export async function pushDailySheetToFirestore(
+  sheet: DailySheet,
+  dishes?: Dish[]
+): Promise<void> {
   const { db } = getFirebaseInstance();
   if (!db) throw new Error('Firebase chưa được cấu hình');
 
@@ -159,16 +168,25 @@ export async function pushDailySheetToFirestore(sheet: DailySheet): Promise<void
     await deleteDoc(docRef);
     knownSalesDates?.delete(sheet.date);
     unmarkDateCleanedInSession(sheet.date);
+    await syncDailyLedgerFromSheet(sheet, dishes).catch((err) =>
+      console.warn(`[Ledger] Lỗi đồng bộ sổ cái ngày ${sheet.date}:`, err)
+    );
     return;
   }
 
-  await setDoc(docRef, clean({ ...sheet, updatedAt: new Date().toISOString() }));
+  const savedSheet: DailySheet = { ...sheet, updatedAt: new Date().toISOString() };
+  await setDoc(docRef, clean(savedSheet));
+
+  // Tự động đồng bộ sổ cái ngày (idempotent, bảo toàn phần chi phí)
+  await syncDailyLedgerFromSheet(savedSheet, dishes).catch((err) =>
+    console.warn(`[Ledger] Lỗi đồng bộ sổ cái ngày ${sheet.date}:`, err)
+  );
 
   if (sheet.orders && sheet.orders.length > 0) {
     if (shouldRunCleanupForDate(sheet.date)) {
       markDateCleanedInSession(sheet.date);
       try {
-        await cleanupOldSalesDays();
+        await cleanupOldSalesDays(dishes);
       } catch (err) {
         unmarkDateCleanedInSession(sheet.date);
         console.warn(`[Firebase] Lỗi dọn dẹp ${MAX_ACTIVE_SALES_DAYS} ngày bán:`, err);
@@ -233,10 +251,23 @@ export async function deleteDailySheetFromFirestore(dateStr: string): Promise<vo
   await deleteDoc(doc(db, 'daily_sheets', dateStr));
   knownSalesDates?.delete(dateStr);
   unmarkDateCleanedInSession(dateStr);
+
+  // Đồng bộ lại sổ cái ngày & tháng khi xóa thủ công một ngày bán
+  const emptyDaySheet: DailySheet = {
+    date: dateStr,
+    dishIds: [],
+    morningDishIds: [],
+    afternoonDishIds: [],
+    orders: [],
+    updatedAt: new Date().toISOString(),
+  };
+  await syncDailyLedgerFromSheet(emptyDaySheet, [])
+    .then(() => syncMonthlyLedger(getMonthFromDate(dateStr)))
+    .catch((err) => console.warn(`[Ledger] Lỗi cập nhật sổ cái sau khi xóa ngày ${dateStr}:`, err));
 }
 
-// Quy tắc giữ tối đa 60 ngày có đơn: xóa ngày cũ nhất nếu vượt quá
-async function cleanupOldSalesDays(): Promise<void> {
+// Quy tắc giữ tối đa 60 ngày có đơn: CHỐT SỔ CÁI & LƯU CÔNG NỢ trước khi xóa ngày cũ nhất
+async function cleanupOldSalesDays(dishes?: Dish[]): Promise<void> {
   if (cleanupInFlight) {
     return cleanupInFlight;
   }
@@ -246,18 +277,34 @@ async function cleanupOldSalesDays(): Promise<void> {
 
   cleanupInFlight = (async () => {
     const snapshot = await getDocs(collection(db, 'daily_sheets'));
+    const salesSheets = new Map<string, DailySheet>();
     const salesDates: string[] = [];
     snapshot.forEach((d) => {
-      const orders = d.data().orders;
-      if (Array.isArray(orders) && orders.length > 0) salesDates.push(d.id);
+      const sheet = normalizeSheet(d.data(), d.id);
+      if (Array.isArray(sheet.orders) && sheet.orders.length > 0) {
+        salesDates.push(d.id);
+        salesSheets.set(d.id, sheet);
+      }
     });
     salesDates.sort();
     const excess = Math.max(0, salesDates.length - MAX_ACTIVE_SALES_DAYS);
     const datesToDelete = salesDates.slice(0, excess);
+    const deletedDates = new Set<string>();
+
     for (const date of datesToDelete) {
-      await deleteDoc(doc(db, 'daily_sheets', date));
+      const sheet = salesSheets.get(date);
+      if (!sheet) continue;
+      try {
+        // BẮT BUỘC chốt sổ cái + tách đơn chưa trả sang archived_debts trước khi xóa
+        await archiveSheetBeforeCleanup(sheet, dishes);
+        await deleteDoc(doc(db, 'daily_sheets', date));
+        deletedDates.add(date);
+      } catch (err) {
+        console.warn(`[Ledger] Bỏ qua xóa daily_sheets/${date} vì chưa chốt lưu trữ được:`, err);
+      }
     }
-    const remainingDates = salesDates.slice(excess);
+
+    const remainingDates = salesDates.filter((d) => !deletedDates.has(d));
     knownSalesDates = new Set(remainingDates);
   })();
 
@@ -383,8 +430,9 @@ export async function settleOrderFromBankEvent(
   const sheets = await getDocs(collection(db, 'daily_sheets'));
   const dishesDoc = await getDocs(collection(db, 'meta'));
   const dishesData = dishesDoc.docs.find((d) => d.id === 'dishes')?.data();
+  const dishesList: Dish[] = Array.isArray(dishesData?.dishes) ? (dishesData.dishes as Dish[]) : [];
   const dishPrices = new Map<string, number>(
-    (Array.isArray(dishesData?.dishes) ? dishesData.dishes : []).map((dish: Dish) => [
+    dishesList.map((dish: Dish) => [
       dish.id,
       Number(dish.price) || 0,
     ])
@@ -395,7 +443,14 @@ export async function settleOrderFromBankEvent(
     if (!order) continue;
     const subtotal = Math.round(
       Object.entries(order.items || {}).reduce(
-        (sum, [dishId, qty]) => sum + (Number(qty) || 0) * (dishPrices.get(dishId) || 0),
+        (sum, [dishId, qty]) => {
+          const snapshotPrice = order.unitPrices?.[dishId];
+          const unitPrice =
+            typeof snapshotPrice === 'number' && Number.isFinite(snapshotPrice)
+              ? snapshotPrice
+              : dishPrices.get(dishId) || 0;
+          return sum + (Number(qty) || 0) * unitPrice;
+        },
         0
       )
     );
@@ -425,7 +480,11 @@ export async function settleOrderFromBankEvent(
           }
         : candidate
     );
-    await setDoc(sheetDoc.ref, clean({ ...sheet, orders, updatedAt: now }));
+    const updatedSheet: DailySheet = { ...sheet, orders, updatedAt: now };
+    await setDoc(sheetDoc.ref, clean(updatedSheet));
+    await syncDailyLedgerFromSheet(updatedSheet, dishesList)
+      .then(() => syncMonthlyLedger(getMonthFromDate(updatedSheet.date)))
+      .catch((err) => console.warn('[Ledger] Đồng bộ sổ cái sau bank webhook lỗi:', err));
     return { settled: true, order: orderMeta };
   }
   return { settled: false, reason: 'order_not_found' };

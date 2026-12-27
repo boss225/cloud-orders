@@ -1,0 +1,1109 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  LayoutDashboard,
+  Wallet,
+  ReceiptText,
+  BookOpenCheck,
+  CalendarRange,
+  Plus,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  Eye,
+  EyeOff,
+  X,
+} from 'lucide-react';
+import { useAuth } from '@/context/AuthContext';
+import { useOrder } from '@/context/OrderContext';
+import {
+  ArchivedDebt,
+  DailyDishStat,
+  DailyLedger,
+  ExpenseCategoryItem,
+  ExpenseRecord,
+  MonthlyLedger,
+  PaymentMethod,
+} from '@/types';
+import {
+  buildMonthlyLedgerFromDailyLedgers,
+  computeExpensesPart,
+  computeSalesPartFromSheet,
+  deleteExpenseAndSyncLedger,
+  EXPENSE_COLOR_PALETTE,
+  getMonthFromDate,
+  mergeDishStats,
+  rebuildLedgersFromActiveData,
+  saveExpenseCategoriesToFirestore,
+  setArchivedDebtPaymentStatus,
+  subscribeArchivedDebts,
+  subscribeDailyLedgers,
+  subscribeExpenseCategories,
+  subscribeExpenses,
+  subscribeMonthlyLedgers,
+  syncStaleMonthlyLedgers,
+  updateMonthlyLedgerReconciliation,
+  upsertExpenseAndSyncLedger,
+} from '@/lib/ledgerSync';
+import {
+  calculateOrderTotal,
+  formatQuantity,
+  getTodayString,
+  isSampleOrderId,
+  roundQuantity,
+} from '@/lib/utils';
+import PaymentBillModal from '@/components/PaymentBillModal';
+import OverviewTab, { FinanceOrderEntry } from '@/components/finance/OverviewTab';
+import ExpensesTab from '@/components/finance/ExpensesTab';
+import DebtsTab from '@/components/finance/DebtsTab';
+import LedgerTab from '@/components/finance/LedgerTab';
+import ExpenseModal from '@/components/finance/ExpenseModal';
+import ExpenseCategoryManagerModal from '@/components/finance/ExpenseCategoryManagerModal';
+import ArchivedDebtDetailModal from '@/components/finance/ArchivedDebtDetailModal';
+import {
+  buildChartBuckets,
+  FinancePeriodPreset,
+  isDateInRange,
+  PeriodFilterState,
+  resolvePeriodRange,
+} from '@/components/finance/financeHelpers';
+
+type FinanceTab = 'overview' | 'expenses' | 'debts' | 'ledger';
+
+const HIDE_AMOUNTS_STORAGE_KEY = 'cloud_order_finance_hide_amounts';
+
+export default function FinancePage() {
+  const router = useRouter();
+  const { isLoggedIn, isAdmin, isAuthLoading } = useAuth();
+  const {
+    dishes,
+    allDailySheets,
+    setSelectedDate,
+    updateOrderInSheet,
+    setOrderPaymentStatus,
+  } = useOrder();
+
+  const canAccessAdminData = isLoggedIn && isAdmin;
+
+  // UI states
+  const [activeTab, setActiveTab] = useState<FinanceTab>('overview');
+  const [hideAmounts, setHideAmounts] = useState(false);
+  const [period, setPeriod] = useState<PeriodFilterState>(() => {
+    const today = getTodayString();
+    return {
+      preset: 'this_month',
+      customMonth: today.slice(0, 7),
+      customFrom: `${today.slice(0, 7)}-01`,
+      customTo: today,
+    };
+  });
+  const [isCustomPickerOpen, setIsCustomPickerOpen] = useState(false);
+
+  // Firestore synced states
+  const [categories, setCategories] = useState<ExpenseCategoryItem[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
+  const [storedDailyLedgers, setStoredDailyLedgers] = useState<DailyLedger[]>([]);
+  const [storedMonthlyLedgers, setStoredMonthlyLedgers] = useState<MonthlyLedger[]>([]);
+  const [archivedDebts, setArchivedDebts] = useState<ArchivedDebt[]>([]);
+  const [isLoadingFinance, setIsLoadingFinance] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Modals & action busy states
+  const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<ExpenseRecord | null>(null);
+  const [isCatManagerOpen, setIsCatManagerOpen] = useState(false);
+  const [billTarget, setBillTarget] = useState<{ date: string; orderId: string } | null>(null);
+  const [selectedArchivedDebt, setSelectedArchivedDebt] = useState<ArchivedDebt | null>(null);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [isRebuilding, setIsRebuilding] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const syncedStaleOnceRef = useRef(false);
+
+  // Load hideAmounts preference from localStorage
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const saved = window.localStorage.getItem(HIDE_AMOUNTS_STORAGE_KEY);
+      if (saved === 'true') setHideAmounts(true);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleHideAmounts = useCallback(() => {
+    setHideAmounts((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(HIDE_AMOUNTS_STORAGE_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMsg) return;
+    const t = window.setTimeout(() => setToastMsg(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [toastMsg]);
+
+  // Subscribe realtime to all finance collections
+  useEffect(() => {
+    if (isAuthLoading) {
+      setIsLoadingFinance(true);
+      return;
+    }
+    if (!canAccessAdminData) {
+      setCategories([]);
+      setExpenses([]);
+      setStoredDailyLedgers([]);
+      setStoredMonthlyLedgers([]);
+      setArchivedDebts([]);
+      setIsLoadingFinance(false);
+      return;
+    }
+
+    setIsLoadingFinance(true);
+    setLoadError(null);
+    let loadedCount = 0;
+    const markLoaded = () => {
+      loadedCount += 1;
+      if (loadedCount >= 2) {
+        setIsLoadingFinance(false);
+      }
+    };
+
+    const onErr = (err: Error) => {
+      setLoadError(err.message || 'Không thể tải dữ liệu Thu chi từ Firebase');
+      setIsLoadingFinance(false);
+    };
+
+    const unsubCats = subscribeExpenseCategories((data) => {
+      setCategories(data);
+    }, onErr);
+
+    const unsubExp = subscribeExpenses((data) => {
+      setExpenses(data);
+      markLoaded();
+    }, onErr);
+
+    const unsubDaily = subscribeDailyLedgers((data) => {
+      setStoredDailyLedgers(data);
+      markLoaded();
+    }, onErr);
+
+    const unsubMonthly = subscribeMonthlyLedgers((data) => {
+      setStoredMonthlyLedgers(data);
+    }, onErr);
+
+    const unsubDebts = subscribeArchivedDebts((data) => {
+      setArchivedDebts(data);
+    }, onErr);
+
+    return () => {
+      unsubCats();
+      unsubExp();
+      unsubDaily();
+      unsubMonthly();
+      unsubDebts();
+    };
+  }, [isAuthLoading, canAccessAdminData]);
+
+  // Auto-sync stale monthly_ledgers once when daily_ledgers are ahead
+  useEffect(() => {
+    if (!canAccessAdminData || syncedStaleOnceRef.current) return;
+    if (storedDailyLedgers.length === 0) return;
+    syncedStaleOnceRef.current = true;
+    syncStaleMonthlyLedgers(storedDailyLedgers, storedMonthlyLedgers).catch((err) =>
+      console.warn('[Ledger] Auto sync monthly ledgers warning:', err)
+    );
+  }, [canAccessAdminData, storedDailyLedgers, storedMonthlyLedgers]);
+
+  // Active sheet dates set (<= 60 days)
+  const activeSheetDates = useMemo(() => {
+    return new Set(
+      allDailySheets
+        .filter((s) => s.orders && s.orders.some((o) => !isSampleOrderId(o.id)))
+        .map((s) => s.date)
+    );
+  }, [allDailySheets]);
+
+  // Detect unsynced active sales dates (for first-time backfill banner)
+  const unsyncedActiveDatesCount = useMemo(() => {
+    const storedSet = new Set(storedDailyLedgers.map((l) => l.date));
+    let missing = 0;
+    for (const d of Array.from(activeSheetDates)) {
+      if (!storedSet.has(d)) missing += 1;
+    }
+    return missing;
+  }, [activeSheetDates, storedDailyLedgers]);
+
+  // Merge live 60-day sheets + live expenses + archived daily_ledgers into accurate effectiveDailyLedgers
+  const effectiveDailyLedgers = useMemo<DailyLedger[]>(() => {
+    const sheetsByDate = new Map(allDailySheets.map((s) => [s.date, s]));
+    const storedByDate = new Map(storedDailyLedgers.map((l) => [l.date, l]));
+    const expensesByDate = new Map<string, ExpenseRecord[]>();
+    for (const exp of expenses) {
+      const arr = expensesByDate.get(exp.date) || [];
+      arr.push(exp);
+      expensesByDate.set(exp.date, arr);
+    }
+
+    const allDates = new Set<string>([
+      ...Array.from(storedByDate.keys()),
+      ...Array.from(sheetsByDate.keys()),
+      ...Array.from(expensesByDate.keys()),
+    ]);
+
+    const result: DailyLedger[] = [];
+    for (const dateStr of Array.from(allDates)) {
+      const sheet = sheetsByDate.get(dateStr);
+      const stored = storedByDate.get(dateStr);
+      const dayExpenses = expensesByDate.get(dateStr) || [];
+      const expPart = computeExpensesPart(dayExpenses);
+      const month = getMonthFromDate(dateStr);
+
+      if (sheet && sheet.orders.some((o) => !isSampleOrderId(o.id))) {
+        const sales = computeSalesPartFromSheet(sheet, dishes);
+        result.push({
+          date: dateStr,
+          month,
+          ...sales,
+          expenseCount: expPart.expenseCount,
+          totalExpense: expPart.totalExpense,
+          expenseByCategory: expPart.expenseByCategory,
+          isArchived: false,
+          updatedAt: sheet.updatedAt || stored?.updatedAt || '',
+        });
+      } else if (stored?.isArchived || (stored && stored.orderCount > 0)) {
+        result.push({
+          ...stored,
+          expenseCount: expPart.expenseCount,
+          totalExpense: expPart.totalExpense,
+          expenseByCategory: expPart.expenseByCategory,
+        });
+      } else if (expPart.expenseCount > 0) {
+        result.push({
+          date: dateStr,
+          month,
+          orderCount: 0,
+          morningOrderCount: 0,
+          afternoonOrderCount: 0,
+          subtotalRevenue: 0,
+          totalShipping: 0,
+          totalDiscount: 0,
+          totalRevenue: 0,
+          paidOrderCount: 0,
+          unpaidOrderCount: 0,
+          paidCashAmount: 0,
+          paidBankAmount: 0,
+          paidTotalAmount: 0,
+          unpaidAmount: 0,
+          expenseCount: expPart.expenseCount,
+          totalExpense: expPart.totalExpense,
+          expenseByCategory: expPart.expenseByCategory,
+          dishStats: {},
+          isArchived: false,
+          updatedAt: dayExpenses[0]?.updatedAt || '',
+        });
+      }
+    }
+
+    return result.sort((a, b) => b.date.localeCompare(a.date));
+  }, [allDailySheets, storedDailyLedgers, expenses, dishes]);
+
+  // Build effectiveMonthlyLedgers combining effectiveDailyLedgers + storedMonthlyLedgers reconciliation metadata
+  const effectiveMonthlyLedgers = useMemo<MonthlyLedger[]>(() => {
+    const storedMonthMap = new Map(storedMonthlyLedgers.map((m) => [m.month, m]));
+    const byMonth = new Map<string, DailyLedger[]>();
+    for (const dl of effectiveDailyLedgers) {
+      const m = dl.month || getMonthFromDate(dl.date);
+      const arr = byMonth.get(m) || [];
+      arr.push(dl);
+      byMonth.set(m, arr);
+    }
+
+    const months = new Set<string>([
+      ...Array.from(byMonth.keys()),
+      ...Array.from(storedMonthMap.keys()),
+    ]);
+
+    const list: MonthlyLedger[] = [];
+    for (const month of Array.from(months)) {
+      const dls = byMonth.get(month) || [];
+      const existing = storedMonthMap.get(month);
+      if (dls.length > 0) {
+        list.push(buildMonthlyLedgerFromDailyLedgers(month, dls, existing));
+      } else if (existing) {
+        list.push(existing);
+      }
+    }
+
+    return list.sort((a, b) => b.month.localeCompare(a.month));
+  }, [effectiveDailyLedgers, storedMonthlyLedgers]);
+
+  // Resolved period range
+  const resolvedRange = useMemo(() => resolvePeriodRange(period), [period]);
+
+  // Filter daily ledgers & expenses by selected period
+  const filteredDailyLedgers = useMemo(() => {
+    return effectiveDailyLedgers.filter((dl) =>
+      isDateInRange(dl.date, resolvedRange.fromDate, resolvedRange.toDate)
+    );
+  }, [effectiveDailyLedgers, resolvedRange]);
+
+  const filteredExpenses = useMemo(() => {
+    return expenses.filter((exp) =>
+      isDateInRange(exp.date, resolvedRange.fromDate, resolvedRange.toDate)
+    );
+  }, [expenses, resolvedRange]);
+
+  // Aggregate KPI totals & dishStats for selected period
+  const { periodTotals, periodDishStats } = useMemo(() => {
+    let orderCount = 0;
+    let morningOrderCount = 0;
+    let afternoonOrderCount = 0;
+    let totalRevenue = 0;
+    let paidCashAmount = 0;
+    let paidBankAmount = 0;
+    let paidTotalAmount = 0;
+    let unpaidAmount = 0;
+    let totalExpense = 0;
+    let expenseCount = 0;
+    const dishStatsMap: Record<string, DailyDishStat> = {};
+
+    for (const dl of filteredDailyLedgers) {
+      orderCount += dl.orderCount || 0;
+      morningOrderCount += dl.morningOrderCount || 0;
+      afternoonOrderCount += dl.afternoonOrderCount || 0;
+      totalRevenue += dl.totalRevenue || 0;
+      paidCashAmount += dl.paidCashAmount || 0;
+      paidBankAmount += dl.paidBankAmount || 0;
+      paidTotalAmount += dl.paidTotalAmount || 0;
+      unpaidAmount += dl.unpaidAmount || 0;
+      totalExpense += dl.totalExpense || 0;
+      expenseCount += dl.expenseCount || 0;
+      mergeDishStats(dishStatsMap, dl.dishStats);
+    }
+
+    return {
+      periodTotals: {
+        orderCount,
+        morningOrderCount,
+        afternoonOrderCount,
+        totalRevenue,
+        paidCashAmount,
+        paidBankAmount,
+        paidTotalAmount,
+        unpaidAmount,
+        totalExpense,
+        expenseCount,
+        netProfit: totalRevenue - totalExpense,
+        cashflowNet: paidTotalAmount - totalExpense,
+      },
+      periodDishStats: Object.values(dishStatsMap),
+    };
+  }, [filteredDailyLedgers]);
+
+  // Chart buckets
+  const chartBuckets = useMemo(() => {
+    return buildChartBuckets({
+      range: resolvedRange,
+      filteredDailyLedgers,
+      monthlyLedgers: effectiveMonthlyLedgers,
+      allDailySheets,
+      dishes,
+    });
+  }, [resolvedRange, filteredDailyLedgers, effectiveMonthlyLedgers, allDailySheets, dishes]);
+
+  // Build unified Order Entries (from 60-day active sheets + >60-day archived_debts)
+  const { allUnpaidOrders, periodPaidOrders, totalAllTimeUnpaidAmount } = useMemo(() => {
+    const dishMap = new Map(dishes.map((d) => [d.id, d]));
+    const entries: FinanceOrderEntry[] = [];
+    const seenIds = new Set<string>();
+
+    // 1. Active 60-day sheets
+    for (const sheet of allDailySheets) {
+      for (const order of sheet.orders || []) {
+        if (isSampleOrderId(order.id)) continue;
+        seenIds.add(order.id);
+        const total = calculateOrderTotal(order, dishMap).total;
+        const summaryParts: string[] = [];
+        for (const [dishId, rawQty] of Object.entries(order.items || {})) {
+          const qty = roundQuantity(Number(rawQty));
+          if (qty <= 0) continue;
+          const dish = dishMap.get(dishId);
+          summaryParts.push(`${dish?.shortName || dish?.name || dishId} x${formatQuantity(qty)}`);
+        }
+        entries.push({
+          id: order.id,
+          source: 'sheet',
+          date: sheet.date,
+          session: order.session || 'morning',
+          stt: order.stt,
+          customerName: order.customerName || '',
+          roomOrAddress: order.roomOrAddress || '',
+          phone: order.phone,
+          itemsSummary: summaryParts.join(', '),
+          totalAmount: total,
+          isPaid: Boolean(order.isPaid),
+          paymentMethod: order.paymentMethod,
+          paidAt: order.paidAt,
+          createdAt: order.createdAt || '',
+        });
+      }
+    }
+
+    // 2. Archived debts (>60 days)
+    for (const debt of archivedDebts) {
+      if (seenIds.has(debt.id)) continue;
+      const summaryParts = (debt.itemsSnapshot || []).map(
+        (it) => `${it.shortName || it.name} x${formatQuantity(it.qty)}`
+      );
+      entries.push({
+        id: debt.id,
+        source: 'archived',
+        date: debt.date,
+        session: debt.session || 'morning',
+        stt: debt.stt,
+        customerName: debt.customerName || '',
+        roomOrAddress: debt.roomOrAddress || '',
+        phone: debt.phone,
+        itemsSummary: summaryParts.join(', '),
+        totalAmount: debt.totalAmount || 0,
+        isPaid: Boolean(debt.isPaid),
+        paymentMethod: debt.paymentMethod,
+        paidAt: debt.paidAt,
+        createdAt: debt.createdAt || '',
+      });
+    }
+
+    const unpaid = entries.filter((e) => !e.isPaid);
+    const paidInPeriod = entries.filter(
+      (e) => e.isPaid && isDateInRange(e.date, resolvedRange.fromDate, resolvedRange.toDate)
+    );
+    const totalUnpaid = unpaid.reduce((s, e) => s + e.totalAmount, 0);
+
+    return {
+      allUnpaidOrders: unpaid,
+      periodPaidOrders: paidInPeriod,
+      totalAllTimeUnpaidAmount: totalUnpaid,
+    };
+  }, [allDailySheets, archivedDebts, dishes, resolvedRange]);
+
+  // Recent unique suppliers for ExpenseModal autocomplete
+  const recentSuppliers = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const exp of expenses) {
+      const s = exp.supplier?.trim();
+      if (!s) continue;
+      const key = s.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(s);
+    }
+    return list;
+  }, [expenses]);
+
+  // Active PaymentBillModal order object
+  const activeBillOrder = useMemo(() => {
+    if (!billTarget) return null;
+    const sheet = allDailySheets.find((s) => s.date === billTarget.date);
+    return sheet?.orders.find((o) => o.id === billTarget.orderId) || null;
+  }, [billTarget, allDailySheets]);
+
+  // Handlers
+  const handleCreateCategory = useCallback(
+    async (name: string, color: string): Promise<ExpenseCategoryItem> => {
+      const now = new Date().toISOString();
+      const created: ExpenseCategoryItem = {
+        id: `ecat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: name.trim(),
+        color: color || EXPENSE_COLOR_PALETTE[categories.length % EXPENSE_COLOR_PALETTE.length],
+        orderIndex: categories.length,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const next = [...categories, created];
+      await saveExpenseCategoriesToFirestore(next);
+      return created;
+    },
+    [categories]
+  );
+
+  const handleSaveCategories = useCallback(
+    async (next: ExpenseCategoryItem[]) => {
+      await saveExpenseCategoriesToFirestore(next);
+      showToast('Đã cập nhật danh mục chi phí');
+    },
+    [showToast]
+  );
+
+  const handleSaveExpense = useCallback(
+    async (expense: ExpenseRecord, previousDate?: string) => {
+      await upsertExpenseAndSyncLedger(expense, previousDate);
+      showToast(editingExpense ? 'Đã cập nhật khoản chi' : 'Đã lưu khoản chi mới');
+    },
+    [editingExpense, showToast]
+  );
+
+  const handleDeleteExpense = useCallback(
+    async (expense: ExpenseRecord) => {
+      await deleteExpenseAndSyncLedger(expense);
+      showToast('Đã xóa khoản chi và cập nhật sổ cái');
+    },
+    [showToast]
+  );
+
+  const handleSetOrderPaid = useCallback(
+    async (entry: FinanceOrderEntry, method: PaymentMethod | null) => {
+      setBusyOrderId(entry.id);
+      try {
+        if (entry.source === 'sheet') {
+          await setOrderPaymentStatus(entry.date, entry.id, method);
+        } else {
+          await setArchivedDebtPaymentStatus(entry.id, method);
+        }
+        showToast(
+          method === null
+            ? 'Đã hoàn tác đơn về trạng thái Chưa trả'
+            : `Đã đánh dấu thu tiền (${method === 'bank_transfer' ? 'Chuyển khoản' : 'Tiền mặt'})`
+        );
+      } catch (err) {
+        console.error(err);
+        alert('Không thể cập nhật trạng thái thanh toán. Vui lòng thử lại.');
+      } finally {
+        setBusyOrderId(null);
+      }
+    },
+    [setOrderPaymentStatus, showToast]
+  );
+
+  const handleOpenBill = useCallback(
+    (entry: FinanceOrderEntry) => {
+      if (entry.source === 'sheet') {
+        setBillTarget({ date: entry.date, orderId: entry.id });
+      } else {
+        const debt = archivedDebts.find((d) => d.id === entry.id) || null;
+        setSelectedArchivedDebt(debt);
+      }
+    },
+    [archivedDebts]
+  );
+
+  const handleRebuildLedgers = useCallback(async () => {
+    setIsRebuilding(true);
+    try {
+      const res = await rebuildLedgersFromActiveData(dishes);
+      showToast(
+        `Đã đồng bộ ${res.syncedDays} ngày (${res.syncedMonths} tháng · ${res.totalOrders} đơn · ${res.totalExpenses} phiếu chi)`
+      );
+    } catch (err) {
+      console.error(err);
+      alert('Đồng bộ sổ cái thất bại: ' + (err as Error).message);
+    } finally {
+      setIsRebuilding(false);
+    }
+  }, [dishes, showToast]);
+
+  const handleToggleCloseMonth = useCallback(
+    async (monthLedger: MonthlyLedger) => {
+      const nextClosed = !monthLedger.isClosed;
+      await updateMonthlyLedgerReconciliation(monthLedger.month, {
+        isClosed: nextClosed,
+      });
+      showToast(
+        nextClosed
+          ? `Đã đánh dấu chốt sổ tháng ${monthLedger.month}`
+          : `Đã mở lại trạng thái chốt sổ tháng ${monthLedger.month}`
+      );
+    },
+    [showToast]
+  );
+
+  const handleJumpToOrderDate = useCallback(
+    (dateStr: string) => {
+      setSelectedDate(dateStr);
+      router.push(`/admin?date=${dateStr}`);
+    },
+    [router, setSelectedDate]
+  );
+
+  const selectPreset = (preset: FinancePeriodPreset) => {
+    setPeriod((prev) => ({ ...prev, preset }));
+    setIsCustomPickerOpen(false);
+  };
+
+  const periodPills: Array<{ id: FinancePeriodPreset; label: string }> = [
+    { id: 'today', label: 'Hôm nay' },
+    { id: 'yesterday', label: 'Hôm qua' },
+    { id: 'this_month', label: 'Tháng này' },
+    { id: 'last_month', label: 'Tháng trước' },
+    { id: 'all_time', label: 'Toàn thời gian' },
+  ];
+
+  const isCustomActive = period.preset === 'custom_month' || period.preset === 'custom_range';
+
+  const tabs: Array<{
+    id: FinanceTab;
+    label: string;
+    shortLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
+    { id: 'overview', label: 'Tổng quan', shortLabel: 'Tổng quan', icon: LayoutDashboard },
+    { id: 'expenses', label: 'Chi phí', shortLabel: 'Chi phí', icon: Wallet },
+    {
+      id: 'debts',
+      label: 'Công nợ',
+      shortLabel: 'Công nợ',
+      icon: ReceiptText,
+      badge: allUnpaidOrders.length,
+    },
+    { id: 'ledger', label: 'Hàng hóa & Sổ cái', shortLabel: 'Sổ cái', icon: BookOpenCheck },
+  ];
+
+  const activeTabMeta = tabs.find((t) => t.id === activeTab) || tabs[0];
+
+  return (
+    <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 pt-2.5 sm:pt-5 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:pb-10 space-y-3 sm:space-y-4">
+      {/* Header & Desktop Segmented Tabs */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight truncate">
+            <span className="sm:hidden">{activeTabMeta.label}</span>
+            <span className="hidden sm:inline">Tổng hợp Thu Chi &amp; Sổ cái</span>
+          </h1>
+          <p className="hidden sm:block text-fluid-xs text-slate-500 mt-0.5">
+            Theo dõi doanh số, chi phí, công nợ và đối chiếu số tổng lưu vĩnh viễn
+          </p>
+        </div>
+
+        {/* Mobile quick controls in header (Hide/Show amounts on all tabs) */}
+        <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={toggleHideAmounts}
+            className="w-9 h-9 rounded-full bg-white/95 border border-slate-200/90 shadow-2xs text-slate-600 active:scale-95 flex items-center justify-center transition touch-manipulation"
+            aria-label={hideAmounts ? 'Hiện số tiền' : 'Ẩn số tiền'}
+            title={hideAmounts ? 'Hiện số tiền' : 'Ẩn số tiền'}
+          >
+            {hideAmounts ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
+
+        {/* Desktop / iPad Tabs */}
+        <div className="hidden sm:inline-flex items-center bg-white/95 border border-slate-200/90 p-1 rounded-2xl shadow-xs">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-3.5 py-2 rounded-xl text-fluid-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap ${
+                  active
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{tab.label}</span>
+                {typeof tab.badge === 'number' && tab.badge > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+                      active ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Period Filter Pill Bar — sticky frosted bar on mobile */}
+      <div className="sticky top-[48px] sm:static z-30 -mx-3 px-3 py-2 sm:mx-0 sm:px-0 sm:py-0 bg-[#f4f6fb]/90 sm:bg-transparent backdrop-blur-md sm:backdrop-blur-none border-b border-slate-200/60 sm:border-none space-y-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto snap-x overscroll-x-contain pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {periodPills.map((p) => {
+            const active = period.preset === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => selectPreset(p.id)}
+                className={`snap-start min-h-[38px] px-4 py-1.5 rounded-full text-fluid-xs font-bold whitespace-nowrap border transition active:scale-95 touch-manipulation ${
+                  active
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm shadow-blue-600/25'
+                    : 'bg-white text-slate-700 border-slate-200/90 hover:border-slate-300 shadow-2xs'
+                }`}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setIsCustomPickerOpen((v) => !v)}
+            className={`snap-start min-h-[38px] px-4 py-1.5 rounded-full text-fluid-xs font-bold whitespace-nowrap border transition active:scale-95 flex items-center gap-1.5 touch-manipulation ${
+              isCustomActive || isCustomPickerOpen
+                ? 'bg-blue-600 text-white border-blue-600 shadow-sm shadow-blue-600/25'
+                : 'bg-white text-slate-700 border-slate-200/90 hover:border-slate-300 shadow-2xs'
+            }`}
+          >
+            <CalendarRange className="w-3.5 h-3.5" />
+            <span>{isCustomActive ? resolvedRange.label : 'Khác'}</span>
+          </button>
+        </div>
+
+        {/* Custom Month / Date Range Picker Drawer */}
+        {isCustomPickerOpen && (
+          <div className="p-3.5 rounded-2xl bg-white border border-blue-200 shadow-lg space-y-3 animate-fadeIn">
+            <div className="flex items-center justify-between">
+              <span className="text-fluid-xs font-black text-slate-800">
+                Chọn kỳ tùy chỉnh
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsCustomPickerOpen(false)}
+                className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Pick a month */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                <label className="block text-fluid-2xs font-bold text-slate-600">
+                  Theo tháng cụ thể
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="month"
+                    value={period.customMonth}
+                    onChange={(e) =>
+                      e.target.value &&
+                      setPeriod((prev) => ({
+                        ...prev,
+                        preset: 'custom_month',
+                        customMonth: e.target.value,
+                      }))
+                    }
+                    className="finance-input min-h-[40px] flex-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-xs font-bold outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPeriod((prev) => ({ ...prev, preset: 'custom_month' }));
+                      setIsCustomPickerOpen(false);
+                    }}
+                    className="min-h-[40px] px-4 py-1.5 rounded-xl bg-blue-600 active:scale-95 text-white text-fluid-xs font-bold touch-manipulation"
+                  >
+                    Xem
+                  </button>
+                </div>
+              </div>
+
+              {/* Pick a date range */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                <label className="block text-fluid-2xs font-bold text-slate-600">
+                  Theo khoảng ngày
+                </label>
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={period.customFrom}
+                    onChange={(e) =>
+                      e.target.value &&
+                      setPeriod((prev) => ({
+                        ...prev,
+                        preset: 'custom_range',
+                        customFrom: e.target.value,
+                      }))
+                    }
+                    className="finance-input min-h-[40px] w-full px-2 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-2xs font-bold outline-none focus:border-blue-500"
+                  />
+                  <span className="text-slate-400 font-bold text-center">→</span>
+                  <input
+                    type="date"
+                    value={period.customTo}
+                    onChange={(e) =>
+                      e.target.value &&
+                      setPeriod((prev) => ({
+                        ...prev,
+                        preset: 'custom_range',
+                        customTo: e.target.value,
+                      }))
+                    }
+                    className="finance-input min-h-[40px] w-full px-2 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-2xs font-bold outline-none focus:border-blue-500"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPeriod((prev) => ({ ...prev, preset: 'custom_range' }));
+                    setIsCustomPickerOpen(false);
+                  }}
+                  className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-blue-600 active:scale-[0.99] text-white text-fluid-xs font-bold touch-manipulation"
+                >
+                  Áp dụng khoảng ngày
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Backfill prompt when active sales sheets haven't been persisted to permanent daily_ledgers yet */}
+      {!isLoadingFinance && unsyncedActiveDatesCount > 0 && (
+        <div className="px-4 py-3 rounded-2xl bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-fluid-xs text-blue-900">
+            <AlertTriangle className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>
+              Có <strong>{unsyncedActiveDatesCount} ngày bán</strong> hiện tại chưa được ghi vào{' '}
+              <strong>Sổ cái vĩnh viễn</strong>. Đồng bộ 1 lần để chốt lưu trữ an toàn trước mốc 60 ngày.
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={isRebuilding}
+            onClick={handleRebuildLedgers}
+            className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-fluid-xs font-bold flex items-center gap-1.5 shrink-0 transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRebuilding ? 'animate-spin' : ''}`} />
+            {isRebuilding ? 'Đang đồng bộ...' : 'Đồng bộ sổ cái ngay'}
+          </button>
+        </div>
+      )}
+
+      {/* Error banner */}
+      {loadError && (
+        <div className="px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-fluid-xs font-semibold">
+          {loadError}
+        </div>
+      )}
+
+      {/* Main Content */}
+      {isLoadingFinance ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {[1, 2, 3, 4].map((k) => (
+            <div
+              key={k}
+              className="h-44 rounded-2xl bg-white border border-slate-200/80 animate-pulse"
+            />
+          ))}
+        </div>
+      ) : (
+        <>
+          {activeTab === 'overview' && (
+            <OverviewTab
+              periodLabel={resolvedRange.label}
+              totals={periodTotals}
+              chartBuckets={chartBuckets}
+              topDishes={periodDishStats}
+              allUnpaidOrders={allUnpaidOrders}
+              totalAllTimeUnpaidAmount={totalAllTimeUnpaidAmount}
+              hideAmounts={hideAmounts}
+              onToggleHideAmounts={toggleHideAmounts}
+              onGoToTab={setActiveTab}
+              onQuickOpenOrder={handleOpenBill}
+            />
+          )}
+
+          {activeTab === 'expenses' && (
+            <ExpensesTab
+              periodLabel={resolvedRange.label}
+              expenses={filteredExpenses}
+              categories={categories}
+              hideAmounts={hideAmounts}
+              onAddExpense={() => {
+                setEditingExpense(null);
+                setIsExpenseModalOpen(true);
+              }}
+              onEditExpense={(exp) => {
+                setEditingExpense(exp);
+                setIsExpenseModalOpen(true);
+              }}
+              onDeleteExpense={handleDeleteExpense}
+              onOpenCategoryManager={() => setIsCatManagerOpen(true)}
+            />
+          )}
+
+          {activeTab === 'debts' && (
+            <DebtsTab
+              periodLabel={resolvedRange.label}
+              periodRevenue={periodTotals.totalRevenue}
+              periodPaidCash={periodTotals.paidCashAmount}
+              periodPaidBank={periodTotals.paidBankAmount}
+              allUnpaidOrders={allUnpaidOrders}
+              periodPaidOrders={periodPaidOrders}
+              hideAmounts={hideAmounts}
+              busyOrderId={busyOrderId}
+              onSetOrderPaid={handleSetOrderPaid}
+              onOpenBill={handleOpenBill}
+            />
+          )}
+
+          {activeTab === 'ledger' && (
+            <LedgerTab
+              periodLabel={resolvedRange.label}
+              dishStats={periodDishStats}
+              dailyLedgers={effectiveDailyLedgers}
+              monthlyLedgers={effectiveMonthlyLedgers}
+              activeSheetDates={activeSheetDates}
+              hideAmounts={hideAmounts}
+              isRebuilding={isRebuilding}
+              onRebuildLedgers={handleRebuildLedgers}
+              onToggleCloseMonth={handleToggleCloseMonth}
+              onJumpToOrderDate={handleJumpToOrderDate}
+            />
+          )}
+        </>
+      )}
+
+      {/* Mobile Floating '+' Button on Expenses tab (safe-area aware) */}
+      {activeTab === 'expenses' && (
+        <button
+          type="button"
+          onClick={() => {
+            setEditingExpense(null);
+            setIsExpenseModalOpen(true);
+          }}
+          className="sm:hidden fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] z-30 w-14 h-14 rounded-full bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 text-white shadow-xl shadow-blue-600/40 active:scale-95 transition flex items-center justify-center touch-manipulation"
+          aria-label="Thêm khoản chi mới"
+        >
+          <Plus className="w-7 h-7 stroke-[2.5]" />
+        </button>
+      )}
+
+      {/* Mobile Fixed Bottom Tab Bar (native-like frosted dock) */}
+      <nav
+        aria-label="Điều hướng Thu chi"
+        className="sm:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-t border-slate-200/90 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] shadow-[0_-6px_24px_-6px_rgba(15,23,42,0.08)]"
+      >
+        <div className="grid grid-cols-4 gap-1">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  if (typeof window !== 'undefined') {
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+                className={`relative flex flex-col items-center justify-center py-1 rounded-2xl transition active:scale-95 touch-manipulation ${
+                  active ? 'text-blue-600' : 'text-slate-500'
+                }`}
+              >
+                <div
+                  className={`relative px-3.5 py-1 rounded-full transition-colors ${
+                    active ? 'bg-blue-50' : 'bg-transparent'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  {typeof tab.badge === 'number' && tab.badge > 0 && (
+                    <span className="absolute -top-1 right-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center tabular-nums ring-2 ring-white">
+                      {tab.badge > 99 ? '99+' : tab.badge}
+                    </span>
+                  )}
+                </div>
+                <span className={`text-[11px] mt-0.5 leading-tight ${active ? 'font-black' : 'font-semibold'}`}>
+                  {tab.shortLabel}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-2xl bg-slate-900/95 backdrop-blur-md text-white text-fluid-xs font-bold shadow-xl flex items-center gap-2 animate-fadeIn">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span className="truncate">{toastMsg}</span>
+        </div>
+      )}
+
+      {/* Modals */}
+      <ExpenseModal
+        isOpen={isExpenseModalOpen}
+        onClose={() => {
+          setIsExpenseModalOpen(false);
+          setEditingExpense(null);
+        }}
+        editingExpense={editingExpense}
+        categories={categories}
+        recentSuppliers={recentSuppliers}
+        onSaveExpense={handleSaveExpense}
+        onCreateCategory={handleCreateCategory}
+      />
+
+      <ExpenseCategoryManagerModal
+        isOpen={isCatManagerOpen}
+        onClose={() => setIsCatManagerOpen(false)}
+        categories={categories}
+        onSaveCategories={handleSaveCategories}
+      />
+
+      <PaymentBillModal
+        order={activeBillOrder}
+        dishes={dishes}
+        isAdmin={isAdmin}
+        onClose={() => setBillTarget(null)}
+        onConfirmCash={(orderId) => {
+          if (!billTarget || !activeBillOrder) return;
+          setOrderPaymentStatus(
+            billTarget.date,
+            orderId,
+            activeBillOrder.isPaid ? null : 'cash'
+          );
+        }}
+        onUpdateDiscount={(orderId, discountAmount) => {
+          if (!billTarget) return;
+          updateOrderInSheet(billTarget.date, orderId, { discountAmount });
+        }}
+        onUpdateShipping={(orderId, shippingAmount) => {
+          if (!billTarget) return;
+          updateOrderInSheet(billTarget.date, orderId, { shippingAmount });
+        }}
+      />
+
+      <ArchivedDebtDetailModal
+        debt={selectedArchivedDebt}
+        onClose={() => setSelectedArchivedDebt(null)}
+        isBusy={selectedArchivedDebt ? busyOrderId === selectedArchivedDebt.id : false}
+        onSetPayment={async (debtId, method) => {
+          setBusyOrderId(debtId);
+          try {
+            await setArchivedDebtPaymentStatus(debtId, method);
+            showToast(
+              method === null
+                ? 'Đã hoàn tác đơn lưu trữ về Chưa trả'
+                : 'Đã cập nhật thanh toán cho đơn lưu trữ'
+            );
+          } finally {
+            setBusyOrderId(null);
+          }
+        }}
+      />
+    </div>
+  );
+}

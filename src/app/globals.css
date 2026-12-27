@@ -73,8 +73,51 @@
   40%, 80% { transform: translateX(4px); }
 }
 
+@keyframes sheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .animate-fadeIn {
   animation: fadeIn 0.16s ease-out forwards;
+}
+
+.animate-sheetUp {
+  animation: sheetUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (min-width: 640px) {
+  .animate-sheetUp {
+    animation: fadeIn 0.16s ease-out forwards;
+  }
+}
+
+/* Soft ambient canvas for Finance dashboard (Knote-inspired airy backdrop) */
+.finance-canvas {
+  background-color: #f4f6fb;
+  background-image:
+    radial-gradient(circle at 0% 0%, rgba(251, 207, 232, 0.32) 0%, transparent 42%),
+    radial-gradient(circle at 100% 6%, rgba(191, 219, 254, 0.42) 0%, transparent 45%),
+    radial-gradient(circle at 50% 35%, rgba(221, 214, 254, 0.22) 0%, transparent 50%);
+}
+
+.finance-card {
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(226, 232, 240, 0.85);
+  box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03);
+}
+
+/* Prevent iOS Safari viewport zoom on focused inputs */
+@media (max-width: 639px) {
+  .finance-input {
+    font-size: 16px;
+  }
 }
 
 .animate-scaleIn {

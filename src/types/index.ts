@@ -29,6 +29,7 @@ export interface OrderRow {
   roomOrAddress: string;    // Phòng / Tầng / Địa chỉ (ví dụ: 9.10.15, 1.19.2, lla 8, CTQ, 12.5...)
   phone?: string;
   items: Record<string, number>; // dishId -> số lượng
+  unitPrices?: Record<string, number>; // Snapshot đơn giá tại thời điểm tạo/sửa đơn (chống lệch khi đổi giá món)
   cellNotes?: Record<string, string>; // Ghi chú riêng từng ô
   cellHighlights?: Record<string, boolean>; // Đánh dấu bút dạ cam (như hình gốc)
   cellChecked?: Record<string, boolean>; // Dấu tích v (như hình gốc)
@@ -81,4 +82,125 @@ export interface PushNotificationPayload {
   orderCode?: string | null;
   bank?: string | null;
   customerLabel?: string | null;
+}
+
+// ===== Thu chi, Sổ cái & Công nợ lưu trữ =====
+export interface ExpenseCategoryItem {
+  id: string;
+  name: string;
+  color: string;
+  orderIndex: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface ExpenseRecord {
+  id: string;
+  date: string;                 // YYYY-MM-DD
+  month: string;                // YYYY-MM
+  categoryId: string;
+  categoryName: string;         // Snapshot tên danh mục
+  categoryColor?: string;       // Snapshot màu danh mục
+  title: string;                // Nội dung chi
+  amount: number;               // VND (> 0)
+  supplier?: string;            // Nhà cung cấp
+  paymentMethod: PaymentMethod; // 'cash' | 'bank_transfer'
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DailyDishStat {
+  dishId: string;
+  name: string;
+  shortName: string;
+  qty: number;
+  revenue: number;
+  orderCount: number;
+}
+
+export interface DailyExpenseCategoryStat {
+  categoryId: string;
+  name: string;
+  color?: string;
+  amount: number;
+  count: number;
+}
+
+export interface DailyLedger {
+  date: string;                 // YYYY-MM-DD (Document ID)
+  month: string;                // YYYY-MM
+  orderCount: number;
+  morningOrderCount: number;
+  afternoonOrderCount: number;
+  subtotalRevenue: number;
+  totalShipping: number;
+  totalDiscount: number;
+  totalRevenue: number;         // = paidTotalAmount + unpaidAmount
+  paidOrderCount: number;
+  unpaidOrderCount: number;
+  paidCashAmount: number;
+  paidBankAmount: number;
+  paidTotalAmount: number;      // = paidCashAmount + paidBankAmount
+  unpaidAmount: number;         // = totalRevenue - paidTotalAmount
+  expenseCount: number;
+  totalExpense: number;
+  expenseByCategory: Record<string, DailyExpenseCategoryStat>;
+  dishStats: Record<string, DailyDishStat>;
+  isArchived: boolean;          // true khi daily_sheets gốc đã bị dọn sau 60 ngày
+  archivedAt?: string;
+  updatedAt: string;
+}
+
+export interface MonthlyLedger {
+  month: string;                // YYYY-MM (Document ID)
+  year: number;
+  activeDaysCount: number;
+  orderCount: number;
+  totalRevenue: number;
+  paidCashAmount: number;
+  paidBankAmount: number;
+  paidTotalAmount: number;
+  unpaidAmount: number;
+  totalExpense: number;
+  expenseByCategory: Record<string, DailyExpenseCategoryStat>;
+  netProfit: number;            // totalRevenue - totalExpense
+  cashflowNet: number;          // paidTotalAmount - totalExpense
+  dishStats: Record<string, DailyDishStat>;
+  isClosed?: boolean;
+  closedAt?: string;
+  reconciledNote?: string;
+  updatedAt: string;
+}
+
+export interface ArchivedDebtItemSnapshot {
+  dishId: string;
+  name: string;
+  shortName: string;
+  qty: number;
+  unitPrice: number;
+  subtotal: number;
+}
+
+export interface ArchivedDebt {
+  id: string;                   // orderId gốc (Document ID)
+  date: string;                 // Ngày bán YYYY-MM-DD
+  month: string;                // YYYY-MM
+  session: MenuSession;
+  stt: number;
+  customerName: string;
+  roomOrAddress: string;
+  phone?: string;
+  extraNote?: string;
+  itemsSnapshot: ArchivedDebtItemSnapshot[];
+  subtotal: number;
+  discountAmount: number;
+  shippingAmount: number;
+  totalAmount: number;
+  isPaid: boolean;
+  paymentMethod?: PaymentMethod;
+  paidAt?: string;
+  archivedAt: string;
+  createdAt: string;
+  updatedAt: string;
 }
