@@ -933,11 +933,11 @@ export default function FinancePage() {
   const canLoadMoreDailyLedgers = isAllTime && storedDailyLedgers.length >= allTimeDailyLimit;
 
   return (
-    <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 pt-2.5 sm:pt-5 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:pb-10 space-y-3 sm:space-y-4">
+    <div className="w-full max-w-6xl mx-auto px-2.5 sm:px-6 pt-1.5 sm:pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:pb-10 space-y-2 sm:space-y-3.5">
       {/* Header & Desktop Segmented Tabs */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-2 sm:gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight truncate">
+          <h1 className="text-base sm:text-2xl font-black text-slate-900 tracking-tight truncate leading-tight">
             <span className="sm:hidden">{activeTabMeta.label}</span>
             <span className="hidden sm:inline">Tổng hợp Thu Chi &amp; Sổ cái</span>
           </h1>
@@ -945,6 +945,11 @@ export default function FinancePage() {
             Theo dõi doanh số, chi phí, công nợ và đối chiếu số tổng lưu vĩnh viễn
           </p>
         </div>
+
+        {/* Mobile active period hint right-aligned on title row */}
+        <span className="sm:hidden text-[11px] font-bold text-slate-500 truncate max-w-[55%]">
+          {resolvedRange.label}
+        </span>
 
         {/* Desktop / iPad Tabs */}
         <div className="hidden sm:inline-flex items-center bg-white/95 border border-slate-200/90 p-1 rounded-2xl shadow-xs">
@@ -980,8 +985,8 @@ export default function FinancePage() {
       </div>
 
       {/* Period Filter Pill Bar — sticky frosted bar on mobile */}
-      <div className="sticky top-[48px] sm:static z-30 -mx-3 px-3 py-2 sm:mx-0 sm:px-0 sm:py-0 bg-[#f4f6fb]/90 sm:bg-transparent backdrop-blur-md sm:backdrop-blur-none border-b border-slate-200/60 sm:border-none space-y-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto snap-x overscroll-x-contain pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="sticky top-[48px] sm:static z-30 -mx-2.5 px-2.5 py-1.5 sm:mx-0 sm:px-0 sm:py-0 bg-[#f4f6fb]/92 sm:bg-transparent backdrop-blur-md sm:backdrop-blur-none border-b border-slate-200/60 sm:border-none space-y-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto snap-x overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {periodPills.map((p) => {
             const active = period.preset === p.id;
             return (
@@ -989,9 +994,9 @@ export default function FinancePage() {
                 key={p.id}
                 type="button"
                 onClick={() => selectPreset(p.id)}
-                className={`snap-start min-h-[38px] px-4 py-1.5 rounded-full text-fluid-xs font-bold whitespace-nowrap border transition active:scale-95 touch-manipulation ${
+                className={`snap-start min-h-[30px] sm:min-h-[34px] px-3 sm:px-3.5 py-1 rounded-full text-[11px] sm:text-fluid-xs font-bold whitespace-nowrap border transition active:scale-95 touch-manipulation ${
                   active
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm shadow-blue-600/25'
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs shadow-blue-600/25'
                     : 'bg-white text-slate-700 border-slate-200/90 hover:border-slate-300 shadow-2xs'
                 }`}
               >
@@ -1003,13 +1008,13 @@ export default function FinancePage() {
           <button
             type="button"
             onClick={() => setIsCustomPickerOpen((v) => !v)}
-            className={`snap-start min-h-[38px] px-4 py-1.5 rounded-full text-fluid-xs font-bold whitespace-nowrap border transition active:scale-95 flex items-center gap-1.5 touch-manipulation ${
+            className={`snap-start min-h-[30px] sm:min-h-[34px] px-3 sm:px-3.5 py-1 rounded-full text-[11px] sm:text-fluid-xs font-bold whitespace-nowrap border transition active:scale-95 flex items-center gap-1 touch-manipulation ${
               isCustomActive || isCustomPickerOpen
-                ? 'bg-blue-600 text-white border-blue-600 shadow-sm shadow-blue-600/25'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-xs shadow-blue-600/25'
                 : 'bg-white text-slate-700 border-slate-200/90 hover:border-slate-300 shadow-2xs'
             }`}
           >
-            <CalendarRange className="w-3.5 h-3.5" />
+            <CalendarRange className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             <span>{isCustomActive ? resolvedRange.label : 'Khác'}</span>
           </button>
         </div>
