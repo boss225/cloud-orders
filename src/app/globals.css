@@ -479,6 +479,52 @@
   }
 }
 
+/* Navbar calendar popover: Native Popover API + CSS Anchor Positioning */
+.nav-calendar-popover {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  color: inherit;
+}
+
+@supports not selector(:popover-open) {
+  .nav-calendar-popover:not(.\:popover-open):not([data-fallback-open="true"]) {
+    display: none;
+  }
+}
+
+.nav-calendar-popover-panel {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+@starting-style {
+  .nav-calendar-popover:popover-open .nav-calendar-popover-panel {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-calendar-popover-panel {
+    transition: none;
+  }
+}
+
+@supports (position-area: block-end) {
+  .nav-calendar-popover {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    position-area: block-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+
+  .nav-calendar-popover-panel {
+    margin-block-start: 0.5rem;
+  }
+}
+
 /* Mobile Navigation Drawer: Modal <dialog> + CSS Scroll Snap + Scroll-driven backdrop */
 .nav-drawer {
   --drawer-width: min(21rem, 84dvw, calc(100dvw - 24px));

@@ -8,6 +8,7 @@ import { useOrder } from "@/context/OrderContext";
 import { getTodayString, formatDateVN, formatCurrency } from "@/lib/utils";
 import { MAX_ACTIVE_SALES_DAYS } from "@/lib/firestoreSync";
 import PushNotificationButton from "@/components/PushNotificationButton";
+import DatePickerCalendar from "@/components/DatePickerCalendar";
 import {
   ChevronDown,
   ChevronLeft,
@@ -562,14 +563,10 @@ export default function Navbar() {
                 <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
 
-              <input
-                type="date"
-                aria-label="Chọn ngày xem đơn"
-                value={selectedDate}
-                onChange={(e) =>
-                  e.target.value && setSelectedDate(e.target.value)
-                }
-                className="bg-transparent text-xs lg:text-[13px] font-bold text-slate-800 tabular-nums outline-none cursor-pointer px-0.5 lg:px-1 min-w-0 max-w-[8.25rem] sm:max-w-none"
+              <DatePickerCalendar
+                selectedDate={selectedDate}
+                onSelectDate={setSelectedDate}
+                activeSalesDays={activeSalesDays}
               />
 
               <button

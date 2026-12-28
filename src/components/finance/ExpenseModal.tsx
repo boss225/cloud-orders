@@ -190,85 +190,100 @@ export default function ExpenseModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-lg bg-white rounded-t-[28px] sm:rounded-2xl shadow-2xl border border-slate-200 max-h-[92dvh] flex flex-col overflow-hidden animate-sheetUp"
+        className="w-full sm:max-w-md bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 max-h-[90dvh] flex flex-col overflow-hidden animate-sheetUp"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="expense-modal-title"
       >
         {/* Mobile drag handle */}
-        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-          <div className="w-10 h-1 rounded-full bg-slate-300" />
+        <div className="sm:hidden pt-1.5 pb-0.5 flex justify-center shrink-0">
+          <div className="w-8 h-1 rounded-full bg-slate-300" />
         </div>
 
-        {/* Header */}
-        <div className="px-4 sm:px-5 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
+        {/* Compact Header */}
+        <div className="px-3.5 py-2 border-b border-slate-100 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
-              <Wallet className="w-4 h-4" />
+            <div className="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
+              <Wallet className="w-3.5 h-3.5" />
             </div>
-            <h2 id="expense-modal-title" className="text-fluid-base font-black text-slate-900">
-              {editingExpense ? 'Sửa khoản chi' : 'Thêm khoản chi mới'}
+            <h2 id="expense-modal-title" className="text-sm font-black text-slate-900">
+              {editingExpense ? 'Sửa khoản chi' : 'Thêm khoản chi'}
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
             aria-label="Đóng"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+        {/* Compact Form Body */}
+        <form onSubmit={handleSubmit} className="overflow-y-auto px-3.5 py-2.5 space-y-2.5">
           {errorMsg && (
-            <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-fluid-xs font-semibold">
+            <div className="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
               {errorMsg}
             </div>
           )}
 
-          {/* Số tiền */}
-          <div>
-            <label className="block text-fluid-xs font-bold text-slate-600 mb-1.5">
-              Số tiền chi (VNĐ) <span className="text-rose-500">*</span>
-            </label>
-            <div className="relative">
+          {/* Row 1: Số tiền + Ngày chi */}
+          <div className="grid grid-cols-[1.35fr_1fr] gap-2">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Số tiền (VNĐ) <span className="text-rose-500">*</span>
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={formattedAmount}
+                  onChange={(e) => setAmountRaw(e.target.value.replace(/[^\d]/g, ''))}
+                  placeholder="0"
+                  autoFocus
+                  className="h-9 w-full px-2.5 pr-6 rounded-lg border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none text-base font-black text-slate-900 tabular-nums"
+                />
+                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
+                  đ
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1 flex items-center gap-1">
+                <Calendar className="w-3 h-3 text-slate-400" />
+                Ngày chi
+              </label>
               <input
-                type="text"
-                inputMode="numeric"
-                value={formattedAmount}
-                onChange={(e) => setAmountRaw(e.target.value.replace(/[^\d]/g, ''))}
-                placeholder="0"
-                autoFocus
-                className="w-full px-3.5 py-3 pr-10 rounded-xl border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none text-xl font-black text-slate-900 tabular-nums"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="h-9 w-full px-2 rounded-lg border border-slate-300 focus:border-blue-500 outline-none text-xs font-semibold tabular-nums"
               />
-              <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
-                đ
-              </span>
             </div>
           </div>
 
-          {/* Danh mục chi phí động */}
+          {/* Row 2: Danh mục chi phí động */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-fluid-xs font-bold text-slate-600 flex items-center gap-1">
-                <Tag className="w-3.5 h-3.5 text-slate-400" />
-                Danh mục chi <span className="text-rose-500">*</span>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-bold text-slate-600 flex items-center gap-1">
+                <Tag className="w-3 h-3 text-slate-400" />
+                Danh mục <span className="text-rose-500">*</span>
               </label>
               <button
                 type="button"
                 onClick={() => setIsAddingCategory((v) => !v)}
-                className="text-fluid-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-0.5"
+                className="text-[11px] font-bold text-blue-600 hover:text-blue-700 flex items-center gap-0.5"
               >
-                <Plus className="w-3.5 h-3.5" />
-                {isAddingCategory ? 'Đóng tạo nhanh' : 'Thêm danh mục mới'}
+                <Plus className="w-3 h-3" />
+                {isAddingCategory ? 'Đóng' : 'Thêm danh mục'}
               </button>
             </div>
 
             {categories.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mb-2">
+              <div className="flex flex-wrap gap-1 mb-1.5">
                 {categories.map((cat) => {
                   const active = categoryId === cat.id;
                   return (
@@ -276,14 +291,14 @@ export default function ExpenseModal({
                       key={cat.id}
                       type="button"
                       onClick={() => setCategoryId(cat.id)}
-                      className={`px-2.5 py-1.5 rounded-xl text-fluid-xs font-bold transition flex items-center gap-1.5 border ${
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 border ${
                         active
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                          ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
                           : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
                       <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        className="w-2 h-2 rounded-full shrink-0"
                         style={{ backgroundColor: cat.color }}
                       />
                       <span>{cat.name}</span>
@@ -294,46 +309,46 @@ export default function ExpenseModal({
             )}
 
             {isAddingCategory && (
-              <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2.5">
-                <div className="text-fluid-xs font-bold text-blue-800">
+              <div className="p-2 rounded-lg bg-blue-50/70 border border-blue-200 space-y-2">
+                <div className="text-[11px] font-bold text-blue-800">
                   {categories.length === 0
                     ? 'Tạo danh mục chi phí đầu tiên'
                     : 'Tạo nhanh danh mục mới'}
                 </div>
-                <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={newCatName}
-                  onChange={(e) => setNewCatName(e.target.value)}
-                  placeholder="VD: Nhập hàng, Bao bì, Điện nước..."
-                  className="finance-input flex-1 px-3 py-2.5 rounded-xl bg-white border border-blue-200 text-fluid-xs font-semibold outline-none focus:border-blue-500"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    placeholder="VD: Nhập hàng, Bao bì, Điện nước..."
+                    className="h-8 flex-1 px-2.5 rounded-lg bg-white border border-blue-200 text-xs font-semibold outline-none focus:border-blue-500"
+                  />
                   <button
                     type="button"
                     disabled={isCreatingCat || !newCatName.trim()}
                     onClick={handleQuickCreateCategory}
-                    className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-fluid-xs font-bold flex items-center gap-1 shrink-0"
+                    className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1 shrink-0"
                   >
-                    <Check className="w-3.5 h-3.5" />
+                    <Check className="w-3 h-3" />
                     Tạo
                   </button>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-fluid-2xs text-slate-500 mr-1">Màu:</span>
+                  <span className="text-[10px] text-slate-500 mr-0.5">Màu:</span>
                   {EXPENSE_COLOR_PALETTE.map((hex) => (
                     <button
                       key={hex}
                       type="button"
                       onClick={() => setNewCatColor(hex)}
-                      className={`w-6 h-6 rounded-full transition flex items-center justify-center ${
+                      className={`w-5 h-5 rounded-full transition flex items-center justify-center ${
                         newCatColor === hex
-                          ? 'ring-2 ring-offset-2 ring-slate-800 scale-105'
+                          ? 'ring-2 ring-offset-1 ring-slate-800 scale-105'
                           : 'opacity-80 hover:opacity-100'
                       }`}
                       style={{ backgroundColor: hex }}
                       aria-label={`Chọn màu ${hex}`}
                     >
-                      {newCatColor === hex && <Check className="w-3 h-3 text-white stroke-[3]" />}
+                      {newCatColor === hex && <Check className="w-2.5 h-2.5 text-white stroke-[3]" />}
                     </button>
                   ))}
                 </div>
@@ -341,125 +356,112 @@ export default function ExpenseModal({
             )}
           </div>
 
-          {/* Nội dung & Ngày */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-fluid-xs font-bold text-slate-600 mb-1">
-                Nội dung chi
-              </label>
-              <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="VD: nhập hàng, rau, bơ sữa..."
-                className="finance-input w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 outline-none text-fluid-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-fluid-xs font-bold text-slate-600 mb-1 flex items-center gap-1">
-                <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                Ngày chi
-              </label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="finance-input w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 outline-none text-fluid-sm font-semibold"
-              />
-            </div>
-          </div>
-
-          {/* Nhà cung cấp */}
+          {/* Row 3: Nội dung chi */}
           <div>
-            <label className="block text-fluid-xs font-bold text-slate-600 mb-1 flex items-center gap-1">
-              <Building2 className="w-3.5 h-3.5 text-slate-400" />
-              Nhà cung cấp (tùy chọn)
+            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+              Nội dung chi
             </label>
             <input
               type="text"
-              value={supplier}
-              onChange={(e) => setSupplier(e.target.value)}
-              placeholder="VD: Mega, Chợ đầu mối, Bách Hóa Xanh..."
-              className="finance-input w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 outline-none text-fluid-sm"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="VD: nhập hàng, rau, bơ sữa..."
+              className="h-8 w-full px-2.5 rounded-lg border border-slate-300 focus:border-blue-500 outline-none text-xs"
             />
-            {recentSuppliers.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mt-1.5">
-                {recentSuppliers.slice(0, 6).map((sup) => (
-                  <button
-                    key={sup}
-                    type="button"
-                    onClick={() => setSupplier(sup)}
-                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-fluid-2xs font-semibold transition"
-                  >
-                    {sup}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
 
-          {/* Hình thức thanh toán */}
+          {/* Row 4: Nhà cung cấp & Ghi chú (2 columns side-by-side!) */}
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1 flex items-center gap-1">
+                <Building2 className="w-3 h-3 text-slate-400" />
+                Nhà cung cấp
+              </label>
+              <input
+                type="text"
+                value={supplier}
+                onChange={(e) => setSupplier(e.target.value)}
+                placeholder="VD: Mega, Chợ..."
+                className="h-8 w-full px-2.5 rounded-lg border border-slate-300 focus:border-blue-500 outline-none text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1 flex items-center gap-1">
+                <StickyNote className="w-3 h-3 text-slate-400" />
+                Ghi chú
+              </label>
+              <input
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Hóa đơn, SL..."
+                className="h-8 w-full px-2.5 rounded-lg border border-slate-300 focus:border-blue-500 outline-none text-xs"
+              />
+            </div>
+          </div>
+
+          {recentSuppliers.length > 0 && (
+            <div className="flex flex-wrap gap-1 -mt-1">
+              {recentSuppliers.slice(0, 6).map((sup) => (
+                <button
+                  key={sup}
+                  type="button"
+                  onClick={() => setSupplier(sup)}
+                  className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-semibold transition"
+                >
+                  {sup}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Row 5: Hình thức thanh toán */}
           <div>
-            <label className="block text-fluid-xs font-bold text-slate-600 mb-1.5">
+            <label className="block text-[11px] font-bold text-slate-600 mb-1">
               Hình thức thanh toán
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 onClick={() => setPaymentMethod('cash')}
-                className={`py-2.5 px-3 rounded-xl border font-bold text-fluid-xs flex items-center justify-center gap-1.5 transition ${
+                className={`h-8 px-2.5 rounded-lg border font-bold text-xs flex items-center justify-center gap-1.5 transition ${
                   paymentMethod === 'cash'
                     ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
                     : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                <Banknote className="w-4 h-4" />
+                <Banknote className="w-3.5 h-3.5" />
                 Tiền mặt
               </button>
               <button
                 type="button"
                 onClick={() => setPaymentMethod('bank_transfer')}
-                className={`py-2.5 px-3 rounded-xl border font-bold text-fluid-xs flex items-center justify-center gap-1.5 transition ${
+                className={`h-8 px-2.5 rounded-lg border font-bold text-xs flex items-center justify-center gap-1.5 transition ${
                   paymentMethod === 'bank_transfer'
                     ? 'bg-blue-50 border-blue-400 text-blue-800'
                     : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                 }`}
               >
-                <CreditCard className="w-4 h-4" />
+                <CreditCard className="w-3.5 h-3.5" />
                 Chuyển khoản
               </button>
             </div>
           </div>
 
-          {/* Ghi chú */}
-          <div>
-            <label className="block text-fluid-xs font-bold text-slate-600 mb-1 flex items-center gap-1">
-              <StickyNote className="w-3.5 h-3.5 text-slate-400" />
-              Ghi chú thêm
-            </label>
-            <input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Ghi chú hóa đơn, số lượng..."
-              className="finance-input w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 outline-none text-fluid-sm"
-            />
-          </div>
-
-          {/* Footer actions */}
-          <div className="pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2.5 border-t border-slate-100">
+          {/* Compact Footer actions */}
+          <div className="pt-2.5 pb-[max(0.35rem,env(safe-area-inset-bottom,0px))] grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2 border-t border-slate-100">
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 font-bold text-fluid-sm sm:text-fluid-xs transition touch-manipulation"
+              className="h-9 px-3.5 rounded-lg bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 font-bold text-xs transition touch-manipulation"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={isSaving}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-60 text-white font-bold text-fluid-sm sm:text-fluid-xs shadow-sm transition touch-manipulation"
+              className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-60 text-white font-bold text-xs shadow-xs transition touch-manipulation"
             >
               {isSaving
                 ? 'Đang lưu...'

@@ -186,119 +186,119 @@ export default function ExpensesTab({
   };
 
   return (
-    <div className="space-y-3.5 sm:space-y-4">
-      {/* Mobile-friendly Filter & Action Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="grid grid-cols-[auto_1fr] sm:flex sm:items-center gap-2 flex-1">
-          {/* Category select pill */}
-          <select
-            value={selectedCategoryId || ''}
-            onChange={(e) => setSelectedCategoryId(e.target.value || null)}
-            className="finance-input min-h-[40px] max-w-[165px] sm:max-w-[210px] px-3 py-2 rounded-full sm:rounded-xl bg-white border border-slate-200 text-fluid-xs font-bold text-slate-700 outline-none focus:border-blue-500 shadow-2xs"
-          >
-            <option value="">Tất cả loại chi</option>
-            {slices.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} ({formatPlainVnd(s.amount)}đ)
-              </option>
-            ))}
-          </select>
+    <div className="space-y-2 sm:space-y-2.5">
+      {/* Compact Single-Row Filter & Action Toolbar */}
+      <div className="flex items-center gap-1.5">
+        <select
+          value={selectedCategoryId || ''}
+          onChange={(e) => setSelectedCategoryId(e.target.value || null)}
+          aria-label="Lọc theo loại chi"
+          className="h-8 max-w-[122px] sm:max-w-[190px] px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] sm:text-xs font-bold text-slate-700 outline-none focus:border-blue-500 shadow-2xs shrink-0"
+        >
+          <option value="">Tất cả loại chi</option>
+          {slices.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name} ({formatPlainVnd(s.amount)}đ)
+            </option>
+          ))}
+        </select>
 
-          {/* Search box */}
-          <div className="relative flex-1 sm:max-w-xs">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tìm nội dung, NCC..."
-              className="finance-input min-h-[40px] w-full pl-9 pr-3 py-2 rounded-full sm:rounded-xl bg-white border border-slate-200 text-fluid-xs outline-none focus:border-blue-500 shadow-2xs"
-            />
-          </div>
+        <div className="relative flex-1 min-w-0 sm:max-w-xs">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Tìm nội dung, NCC..."
+            className="h-8 w-full pl-7 pr-2 py-1 rounded-lg bg-white border border-slate-200 text-xs outline-none focus:border-blue-500 shadow-2xs"
+          />
         </div>
 
-        <div className="flex items-center justify-between sm:justify-end gap-2">
-          <button
-            type="button"
-            onClick={onOpenCategoryManager}
-            className="flex-1 sm:flex-initial min-h-[38px] px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 active:scale-[0.98] border border-slate-200 text-slate-700 text-fluid-xs font-bold flex items-center justify-center gap-1.5 shadow-2xs transition touch-manipulation"
-          >
-            <Settings2 className="w-3.5 h-3.5 text-slate-500" />
-            <span>Quản lý danh mục ({categories.length})</span>
-          </button>
-
+        <div className="flex items-center gap-1.5 shrink-0 sm:ml-auto">
           {filteredExpenses.length > 0 && (
             <button
               type="button"
               onClick={handleExportCsv}
-              className="min-h-[38px] px-3 py-2 rounded-xl bg-white hover:bg-slate-50 active:scale-[0.98] border border-slate-200 text-slate-700 text-fluid-xs font-bold flex items-center gap-1.5 shadow-2xs transition touch-manipulation"
+              className="h-8 w-8 sm:w-auto sm:px-2.5 rounded-lg bg-white hover:bg-slate-50 active:scale-95 border border-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1 shadow-2xs transition touch-manipulation"
               title="Xuất danh sách chi phí ra Excel/CSV"
+              aria-label="Xuất CSV chi phí"
             >
               <Download className="w-3.5 h-3.5 text-emerald-600" />
-              <span>CSV</span>
+              <span className="hidden sm:inline">CSV</span>
             </button>
           )}
 
-          {/* Desktop Add button (Mobile uses floating '+' FAB) */}
           <button
             type="button"
             onClick={onAddExpense}
-            className="hidden sm:inline-flex min-h-[38px] px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-fluid-xs font-bold items-center gap-1.5 shadow-sm transition touch-manipulation"
+            className="hidden sm:inline-flex h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-bold items-center gap-1 shadow-2xs transition touch-manipulation"
           >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
             <span>Thêm chi</span>
           </button>
         </div>
       </div>
 
-      {/* Category Donut Chart Card */}
-      <section className="finance-card rounded-[22px] p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-2 mb-3.5">
-          <div>
-            <h3 className="text-fluid-base font-black text-slate-900">
-              Danh mục chi tiêu
+      {/* Compact Category Donut Chart Card */}
+      <section className="finance-card rounded-xl sm:rounded-2xl px-2.5 py-2 sm:px-3.5 sm:py-2.5">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <div className="flex items-baseline gap-2 min-w-0 flex-wrap">
+            <h3 className="text-xs sm:text-sm font-black text-slate-900 whitespace-nowrap">
+              Chi tiêu
             </h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              {periodLabel} · Tổng:{' '}
-              <strong className="text-rose-600 tabular-nums">
-                {formatVnd(totalPeriodExpense)}
-              </strong>
-            </p>
+            <span className="text-xs sm:text-sm font-black text-rose-600 tabular-nums whitespace-nowrap">
+              {formatVnd(totalPeriodExpense)}
+            </span>
+            <span className="hidden sm:inline text-[11px] text-slate-400 truncate">
+              · {periodLabel}
+            </span>
           </div>
-          {selectedCategoryId && (
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {selectedCategoryId && (
+              <button
+                type="button"
+                onClick={() => setSelectedCategoryId(null)}
+                className="h-6 px-2 rounded-md bg-blue-50 text-blue-700 text-[11px] font-bold hover:bg-blue-100 transition touch-manipulation"
+              >
+                Bỏ lọc
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setSelectedCategoryId(null)}
-              className="px-2.5 py-1.5 rounded-xl bg-blue-50 text-blue-700 text-fluid-2xs font-bold hover:bg-blue-100 transition touch-manipulation"
+              onClick={onOpenCategoryManager}
+              className="h-6 px-2 rounded-md bg-slate-50 hover:bg-slate-100 active:scale-95 border border-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 transition touch-manipulation"
+              title="Quản lý danh mục chi phí"
             >
-              Bỏ lọc
+              <Settings2 className="w-3 h-3 text-slate-500" />
+              <span>Danh mục ({categories.length})</span>
             </button>
-          )}
+          </div>
         </div>
 
         {categories.length === 0 && expenses.length === 0 ? (
-          <div className="py-6 px-4 text-center rounded-2xl bg-slate-50/90 border border-dashed border-slate-200 space-y-2.5">
-            <div className="w-11 h-11 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
-              <Tag className="w-5 h-5" />
+          <div className="py-4 px-3 text-center rounded-xl bg-slate-50/90 border border-dashed border-slate-200 space-y-2">
+            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+              <Tag className="w-4 h-4" />
             </div>
-            <div className="text-fluid-sm font-bold text-slate-800">
+            <div className="text-xs font-bold text-slate-800">
               Chưa có danh mục chi tiêu nào
             </div>
-            <p className="text-fluid-xs text-slate-500 max-w-md mx-auto">
+            <p className="text-[11px] text-slate-500 max-w-md mx-auto">
               Tạo các loại chi phù hợp với quán (ví dụ: Nhập hàng, Bao bì, Điện nước, Lương...) để theo dõi tỷ trọng chi tiêu.
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
               <button
                 type="button"
                 onClick={onOpenCategoryManager}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-fluid-xs font-bold transition touch-manipulation"
+                className="h-8 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold transition touch-manipulation"
               >
                 Tạo danh mục chi
               </button>
               <button
                 type="button"
                 onClick={onAddExpense}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-fluid-xs font-bold transition touch-manipulation"
+                className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition touch-manipulation"
               >
                 + Ghi khoản chi đầu tiên
               </button>
@@ -314,39 +314,46 @@ export default function ExpensesTab({
         )}
       </section>
 
-      {/* Expense History Grouped by Date */}
-      <section className="finance-card rounded-[22px] p-4 sm:p-5">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-fluid-base font-black text-slate-900">
+      {/* Flat High-Density Expense History Grouped by Date */}
+      <section className="finance-card rounded-xl sm:rounded-2xl overflow-hidden">
+        <div className="px-2.5 py-1.5 sm:px-3 sm:py-2 border-b border-slate-100 flex items-center justify-between gap-2">
+          <h3 className="text-xs sm:text-sm font-black text-slate-900">
             Lịch sử chi tiêu
           </h3>
-          <span className="text-fluid-2xs font-bold text-slate-500 tabular-nums">
-            {filteredExpenses.length} khoản
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+              {filteredExpenses.length} khoản
+            </span>
+            <button
+              type="button"
+              onClick={onAddExpense}
+              className="sm:hidden h-6 px-2 rounded-md bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-[11px] font-bold inline-flex items-center gap-0.5 transition touch-manipulation"
+            >
+              <Plus className="w-3 h-3 stroke-[2.5]" />
+              <span>Thêm</span>
+            </button>
+          </div>
         </div>
 
         {groupedByDate.length === 0 ? (
-          <div className="py-10 text-center text-fluid-xs text-slate-400">
+          <div className="py-8 text-center text-xs text-slate-400">
             Chưa có khoản chi nào phù hợp bộ lọc trong kỳ này
           </div>
         ) : (
-          <div className="space-y-3">
+          <div>
             {groupedByDate.map((group) => (
-              <div
-                key={group.date}
-                className="rounded-2xl border border-slate-200/80 bg-white overflow-hidden"
-              >
-                {/* Date Group Header */}
-                <div className="px-3.5 py-2.5 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between gap-2">
-                  <span className="text-fluid-xs font-bold text-slate-600 tabular-nums">
+              <div key={group.date}>
+                {/* Slim Date Divider Header */}
+                <div className="px-2.5 py-1 sm:px-3 sm:py-1.5 bg-slate-50/90 border-y border-slate-100 first:border-t-0 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-600 tabular-nums">
                     {formatShortDateDMY(group.date)}
                   </span>
-                  <span className="text-fluid-xs font-black text-rose-600 tabular-nums">
+                  <span className="text-[11px] font-black text-rose-600 tabular-nums">
                     -{formatVnd(group.total)}
                   </span>
                 </div>
 
-                {/* Items in Date Group */}
+                {/* Compact 2-line Expense Items */}
                 <div className="divide-y divide-slate-100">
                   {group.items.map((exp) => {
                     const liveCat = categoryMap.get(exp.categoryId);
@@ -355,59 +362,90 @@ export default function ExpensesTab({
                     return (
                       <div
                         key={exp.id}
-                        className="px-3.5 py-3 flex items-start justify-between gap-3 hover:bg-slate-50/60 transition"
+                        className="px-2.5 py-1.5 sm:px-3 sm:py-2 flex items-center justify-between gap-2 hover:bg-slate-50/60 transition"
                       >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-bold"
-                              style={{
-                                backgroundColor: `${catColor}18`,
-                                color: catColor,
-                              }}
-                            >
-                              {catName}
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          {/* Line 1: Title + Mobile Amount */}
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-[13px] sm:text-sm font-bold text-slate-900 leading-tight truncate">
+                              {exp.title}
                             </span>
-                            <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-400 font-semibold">
-                              {exp.paymentMethod === 'bank_transfer' ? (
-                                <>
-                                  <CreditCard className="w-3 h-3" /> CK
-                                </>
-                              ) : (
-                                <>
-                                  <Banknote className="w-3 h-3" /> TM
-                                </>
+                            <span className="sm:hidden text-[13px] font-black text-slate-900 tabular-nums shrink-0">
+                              {formatPlainVnd(exp.amount)}
+                            </span>
+                          </div>
+
+                          {/* Line 2: Category badge + Payment method + Supplier/Note (+ Mobile Actions) */}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                              <span
+                                className="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] font-bold leading-tight whitespace-nowrap"
+                                style={{
+                                  backgroundColor: `${catColor}18`,
+                                  color: catColor,
+                                }}
+                              >
+                                {catName}
+                              </span>
+                              <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400 font-semibold whitespace-nowrap">
+                                {exp.paymentMethod === 'bank_transfer' ? (
+                                  <>
+                                    <CreditCard className="w-2.5 h-2.5" /> CK
+                                  </>
+                                ) : (
+                                  <>
+                                    <Banknote className="w-2.5 h-2.5" /> TM
+                                  </>
+                                )}
+                              </span>
+                              {exp.supplier && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-500 truncate max-w-[120px] sm:max-w-[180px]">
+                                  <Building2 className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                                  <span className="truncate">{exp.supplier}</span>
+                                </span>
                               )}
-                            </span>
-                          </div>
-
-                          <div className="text-fluid-sm font-bold text-slate-900 break-words">
-                            {exp.title}
-                          </div>
-
-                          {exp.supplier && (
-                            <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                              <Building2 className="w-3 h-3 text-slate-400 shrink-0" />
-                              NCC: <span className="font-semibold">{exp.supplier}</span>
+                              {exp.note && (
+                                <span className="text-[10px] text-slate-400 italic truncate max-w-[140px] sm:max-w-[220px]">
+                                  · {exp.note}
+                                </span>
+                              )}
                             </div>
-                          )}
 
-                          {exp.note && (
-                            <div className="text-[11px] text-slate-400 italic">
-                              {exp.note}
+                            {/* Mobile compact action icons inline on Line 2 */}
+                            <div className="sm:hidden flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => onEditExpense(exp)}
+                                className="w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-blue-600 hover:bg-blue-50 active:scale-95 transition touch-manipulation"
+                                title="Sửa khoản chi"
+                                aria-label="Sửa khoản chi"
+                              >
+                                <Edit2 className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingId === exp.id}
+                                onClick={() => handleDelete(exp)}
+                                className="w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:scale-95 disabled:opacity-40 transition touch-manipulation"
+                                title="Xóa khoản chi"
+                                aria-label="Xóa khoản chi"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
                             </div>
-                          )}
+                          </div>
                         </div>
 
-                        <div className="flex flex-col items-end gap-1.5 shrink-0">
-                          <span className="text-fluid-base font-black text-slate-900 tabular-nums">
+                        {/* Desktop Amount + Actions */}
+                        <div className="hidden sm:flex items-center gap-2 shrink-0">
+                          <span className="text-sm font-black text-slate-900 tabular-nums min-w-[82px] text-right">
                             {formatPlainVnd(exp.amount)}
                           </span>
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-0.5">
                             <button
                               type="button"
                               onClick={() => onEditExpense(exp)}
-                              className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-blue-600 hover:bg-blue-50 active:scale-95 transition touch-manipulation"
+                              className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-blue-600 hover:bg-blue-50 active:scale-95 transition touch-manipulation"
                               title="Sửa khoản chi"
                               aria-label="Sửa khoản chi"
                             >
@@ -417,7 +455,7 @@ export default function ExpensesTab({
                               type="button"
                               disabled={deletingId === exp.id}
                               onClick={() => handleDelete(exp)}
-                              className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:scale-95 disabled:opacity-40 transition touch-manipulation"
+                              className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 active:scale-95 disabled:opacity-40 transition touch-manipulation"
                               title="Xóa khoản chi"
                               aria-label="Xóa khoản chi"
                             >
@@ -435,11 +473,11 @@ export default function ExpensesTab({
         )}
 
         {canLoadMore && onLoadMore && (
-          <div className="mt-4 text-center">
+          <div className="p-2.5 text-center border-t border-slate-100">
             <button
               type="button"
               onClick={onLoadMore}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 text-fluid-xs font-bold transition touch-manipulation"
+              className="h-8 px-3.5 rounded-lg bg-slate-100 hover:bg-slate-200 active:scale-[0.98] text-slate-700 text-xs font-bold transition touch-manipulation"
             >
               Tải thêm lịch sử chi tiêu cũ hơn
             </button>

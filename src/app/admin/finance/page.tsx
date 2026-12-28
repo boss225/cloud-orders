@@ -1240,7 +1240,7 @@ export default function FinancePage() {
         </>
       )}
 
-      {/* Mobile Floating '+' Button on Expenses tab */}
+      {/* Mobile Floating '+' Button on Expenses tab (sleek size so it doesn't cover row actions) */}
       {activeTab === 'expenses' && (
         <button
           type="button"
@@ -1248,10 +1248,10 @@ export default function FinancePage() {
             setEditingExpense(null);
             setIsExpenseModalOpen(true);
           }}
-          className="sm:hidden fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] z-30 w-14 h-14 rounded-full bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 text-white shadow-xl shadow-blue-600/40 active:scale-95 transition flex items-center justify-center touch-manipulation"
+          className="sm:hidden fixed right-3.5 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-30 w-11 h-11 rounded-full bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 text-white shadow-lg shadow-blue-600/35 active:scale-95 transition flex items-center justify-center touch-manipulation"
           aria-label="Thêm khoản chi mới"
         >
-          <Plus className="w-7 h-7 stroke-[2.5]" />
+          <Plus className="w-5 h-5 stroke-[2.5]" />
         </button>
       )}
 

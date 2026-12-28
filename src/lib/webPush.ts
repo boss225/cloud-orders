@@ -92,10 +92,10 @@ export function buildBankTransferPushPayload(
   let url = '/admin/invoice';
 
   if (settleResult?.settled && settleResult.order) {
-    title = `Nhận ${amountText} · Đã gạch nợ`;
+    title = `Nhận ${amountText} · ${evt.orderCode}`;
     body = customerLabel
-      ? `${customerLabel} đã thanh toán QR (${bankLabel})`
-      : `Đơn ${evt.orderCode} đã thanh toán QR (${bankLabel})`;
+      ? `${customerLabel} đã chuyển khoản thanh toán`
+      : `Đơn ${evt.orderCode} đã chuyển khoản thanh toán`;
     url = `/admin?date=${encodeURIComponent(settleResult.order.date)}`;
   } else if (settleResult?.reason === 'amount_mismatch' && settleResult.order) {
     title = `Nhận ${amountText} · Lệch số tiền đơn`;

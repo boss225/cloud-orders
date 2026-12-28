@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useOrder } from "@/context/OrderContext";
 import { useAuth } from "@/context/AuthContext";
-import { Dish, OrderRow, MenuSession } from "@/types";
+import { Dish, OrderRow, MenuSession, PaymentMethod } from "@/types";
 import {
   formatCurrency,
   roundQuantity,
@@ -11,20 +11,25 @@ import {
   isValidQuantityDraft,
   parseQuantityInput,
   normalizeOrderItems,
+  calculateOrderTotal,
 } from "@/lib/utils";
 import {
   X,
   Plus,
   Minus,
-  Save,
   User,
   MapPin,
   StickyNote,
-  Building2,
   Sun,
   Moon,
+  ReceiptText,
 } from "lucide-react";
 import ApartmentPickerModal from "./ApartmentPickerModal";
+import PaymentBillModal from "./PaymentBillModal";
+
+function createDraftOrderId(): string {
+  return `row-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+}
 
 interface Props {
   isOpen: boolean;
@@ -59,9 +64,25 @@ export default function OrderRowModal({
   const [items, setItems] = useState<Record<string, number>>({});
   const [rawQtyInputs, setRawQtyInputs] = useState<Record<string, string>>({});
   const [isDelivered, setIsDelivered] = useState(false);
+  const [discountAmount, setDiscountAmount] = useState(0);
+  const [shippingAmount, setShippingAmount] = useState(0);
+  const [isPaid, setIsPaid] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | undefined>(
+    undefined,
+  );
+  const [paidAt, setPaidAt] = useState<string | undefined>(undefined);
+  const [draftOrderId, setDraftOrderId] = useState<string>("");
+  const [draftCreatedAt, setDraftCreatedAt] = useState<string>("");
   const [isApartmentPickerOpen, setIsApartmentPickerOpen] = useState(false);
+  const [isInvoiceOpen, setIsInvoiceOpen] = useState(false);
 
   useEffect(() => {
+    if (!isOpen) {
+      setIsInvoiceOpen(false);
+      setIsApartmentPickerOpen(false);
+      return;
+    }
+
     if (editingRow) {
       setSession(editingRow.session || "morning");
       setRoomOrAddress(editingRow.roomOrAddress || "");
@@ -70,6 +91,15 @@ export default function OrderRowModal({
       setItems(normalizeOrderItems(editingRow.items));
       setRawQtyInputs({});
       setIsDelivered(!!editingRow.isDelivered);
+      setDiscountAmount(
+        Math.max(0, Math.round(editingRow.discountAmount || 0)),
+      );
+      setShippingAmount(
+        Math.max(0, Math.round(editingRow.shippingAmount || 0)),
+      );
+      setIsPaid(!!editingRow.isPaid);
+      setPaymentMethod(editingRow.paymentMethod);
+      setPaidAt(editingRow.paidAt);
     } else {
       setSession(selectedSession);
       setRoomOrAddress("");
@@ -78,21 +108,106 @@ export default function OrderRowModal({
       setItems({});
       setRawQtyInputs({});
       setIsDelivered(false);
+      setDiscountAmount(0);
+      setShippingAmount(0);
+      setIsPaid(false);
+      setPaymentMethod(undefined);
+      setPaidAt(undefined);
+      setDraftOrderId(createDraftOrderId());
+      setDraftCreatedAt(new Date().toISOString());
     }
+    setIsInvoiceOpen(false);
   }, [editingRow, isOpen, selectedSession]);
+
+  const dishesMap = React.useMemo(
+    () => new Map((dishes || []).map((d) => [d.id, d])),
+    [dishes],
+  );
 
   // Danh sách món ăn tương ứng với ca được chọn trong modal
   const modalDishes = React.useMemo(() => {
     if (!dailySheet || !dishes || dishes.length === 0) return activeDishes;
-    const dishMap = new Map(dishes.map((d) => [d.id, d]));
     const ids =
       session === "afternoon"
         ? (dailySheet.afternoonDishIds ?? dailySheet.dishIds ?? [])
         : (dailySheet.morningDishIds ?? dailySheet.dishIds ?? []);
     return ids
-      .map((id) => dishMap.get(id))
+      .map((id) => dishesMap.get(id))
       .filter((d): d is Dish => Boolean(d));
-  }, [dailySheet, dishes, session, activeDishes]);
+  }, [dailySheet, dishes, dishesMap, session, activeDishes]);
+
+  const normalizedItems = React.useMemo(
+    () => normalizeOrderItems(items),
+    [items],
+  );
+
+  const orderTotals = React.useMemo(() => {
+    const base = calculateOrderTotal(
+      {
+        items: normalizedItems,
+        unitPrices: editingRow?.unitPrices,
+        discountAmount,
+        shippingAmount,
+      },
+      dishesMap,
+    );
+    const effectiveDiscount = Math.min(base.subtotal, base.discount);
+    const effectiveShipping = Math.min(base.subtotal, base.shipping);
+    return {
+      subtotal: base.subtotal,
+      discount: effectiveDiscount,
+      shipping: effectiveShipping,
+      total: Math.max(0, base.subtotal - effectiveDiscount + effectiveShipping),
+    };
+  }, [
+    normalizedItems,
+    editingRow?.unitPrices,
+    discountAmount,
+    shippingAmount,
+    dishesMap,
+  ]);
+
+  const previewOrder = React.useMemo<OrderRow | null>(() => {
+    if (!isOpen || !isInvoiceOpen) return null;
+    const id = editingRow?.id || draftOrderId || createDraftOrderId();
+    return {
+      id,
+      stt: editingRow?.stt || 0,
+      session,
+      customerName: customerName.trim(),
+      roomOrAddress: roomOrAddress.trim(),
+      phone: editingRow?.phone || "",
+      items: normalizedItems,
+      unitPrices: editingRow?.unitPrices,
+      extraNote: extraNote.trim(),
+      status: isPaid ? "paid" : isDelivered ? "delivered" : "pending",
+      isDelivered,
+      isPaid,
+      paymentMethod,
+      paidAt,
+      discountAmount: orderTotals.discount,
+      shippingAmount: orderTotals.shipping,
+      createdAt: editingRow?.createdAt || draftCreatedAt || new Date().toISOString(),
+      updatedAt: editingRow?.updatedAt,
+    };
+  }, [
+    isOpen,
+    isInvoiceOpen,
+    editingRow,
+    draftOrderId,
+    draftCreatedAt,
+    session,
+    customerName,
+    roomOrAddress,
+    normalizedItems,
+    extraNote,
+    isPaid,
+    paymentMethod,
+    paidAt,
+    isDelivered,
+    orderTotals.discount,
+    orderTotals.shipping,
+  ]);
 
   if (!isOpen) return null;
 
@@ -149,13 +264,20 @@ export default function OrderRowModal({
   const totalItemsSelected = roundQuantity(
     Object.values(items).reduce((sum, val) => sum + (val || 0), 0),
   );
-  const dishPriceMap = new Map((dishes || []).map((d) => [d.id, d.price || 0]));
-  const totalPriceSelected = Math.round(
-    Object.entries(items).reduce((sum, [dishId, qty]) => {
-      const p = dishPriceMap.get(dishId) || 0;
-      return sum + p * (qty || 0);
-    }, 0),
-  );
+  const totalPriceSelected = orderTotals.total;
+
+  const handleToggleDraftCashPayment = () => {
+    if (!isAdmin) return;
+    if (isPaid) {
+      setIsPaid(false);
+      setPaymentMethod(undefined);
+      setPaidAt(undefined);
+    } else {
+      setIsPaid(true);
+      setPaymentMethod("cash");
+      setPaidAt(new Date().toISOString());
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -170,20 +292,36 @@ export default function OrderRowModal({
       return;
     }
 
+    const nextStatus: OrderRow["status"] = isPaid
+      ? "paid"
+      : isDelivered
+        ? "delivered"
+        : "pending";
+
     const payload: Partial<OrderRow> = {
       session,
       roomOrAddress: roomOrAddress.trim(),
       customerName: customerName.trim(),
       extraNote: extraNote.trim(),
-      items: normalizeOrderItems(items),
-      status: isDelivered ? "delivered" : "pending",
+      items: normalizedItems,
+      status: nextStatus,
       isDelivered,
+      discountAmount: orderTotals.discount,
+      shippingAmount: orderTotals.shipping,
+      isPaid,
+      paymentMethod: isPaid ? paymentMethod || "cash" : undefined,
+      paidAt: isPaid ? paidAt || new Date().toISOString() : undefined,
+      ...(isPaid ? {} : { paymentEventId: undefined }),
     };
 
     if (editingRow) {
       updateOrderRow(editingRow.id, payload);
     } else {
-      const createdOrder = addOrderRow(payload);
+      const createdOrder = addOrderRow({
+        ...payload,
+        id: draftOrderId || createDraftOrderId(),
+        createdAt: draftCreatedAt || new Date().toISOString(),
+      });
       if (createdOrder) {
         if (createdOrder.session && createdOrder.session !== selectedSession) {
           setSelectedSession(createdOrder.session);
@@ -212,20 +350,26 @@ export default function OrderRowModal({
                 : "bg-gradient-to-r from-indigo-600 to-violet-600"
             }`}
           >
-            <div className="flex items-center gap-2.5 sm:gap-3">
-              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center font-black text-fluid-lg sm:text-xl">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center font-black text-fluid-lg sm:text-xl shrink-0">
                 {isMorning ? "☀️" : "🌙"}
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-fluid-lg font-black tracking-tight">
                   {editingRow
                     ? `Sửa Đơn #${editingRow.stt} (${isMorning ? "Sáng" : "Chiều"})`
                     : `Tạo Đơn ${isMorning ? "Sáng" : "Chiều"}`}
                 </h3>
-                <p className="text-fluid-xs text-white/80 font-medium">
-                  Menu {isMorning ? "Sáng" : "Chiều"} &bull; Đã chọn:{" "}
-                  <span className="font-bold underline text-white">
-                    {formatQuantity(totalItemsSelected)} phần
+                <p className="text-fluid-xs text-white/85 font-medium flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span>
+                    Chọn:{" "}
+                    <span className="font-bold underline text-white tabular-nums">
+                      {formatQuantity(totalItemsSelected)} phần
+                    </span>
+                  </span>
+                  <span aria-hidden="true">&bull;</span>
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-white/20 text-white font-black tabular-nums whitespace-nowrap">
+                    Tổng: {formatCurrency(totalPriceSelected)}
                   </span>
                 </p>
               </div>
@@ -233,7 +377,7 @@ export default function OrderRowModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 text-white flex items-center justify-center transition"
+              className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white/20 hover:bg-white/30 text-white flex items-center justify-center transition shrink-0"
             >
               <X className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
             </button>
@@ -512,19 +656,39 @@ export default function OrderRowModal({
                 />
               </div>
 
-              {/* Delivered status toggle */}
-              <div className="pt-0.5 sm:pt-1">
-                <label className="flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-xl sm:rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+              {/* Delivered status toggle & Preview Invoice button */}
+              <div className="pt-0.5 sm:pt-1 flex items-stretch gap-2">
+                <label className="flex-1 min-w-0 flex items-center gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-xl sm:rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={isDelivered}
                     onChange={(e) => setIsDelivered(e.target.checked)}
-                    className="w-4 h-4 sm:w-5 sm:h-5 text-orange-600 rounded-lg border-slate-300 focus:ring-orange-500"
+                    className="w-4 h-4 sm:w-5 sm:h-5 text-orange-600 rounded-lg border-slate-300 focus:ring-orange-500 shrink-0"
                   />
-                  <span className="text-fluid-sm font-bold text-slate-800">
-                    Đánh dấu đã giao hàng ({isMorning ? "Ca Sáng" : "Ca Chiều"})
+                  <span className="text-fluid-sm font-bold text-slate-800 truncate">
+                    Giao hàng
                   </span>
                 </label>
+
+                <button
+                  type="button"
+                  onClick={() => setIsInvoiceOpen(true)}
+                  className={`shrink-0 flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 sm:py-3 rounded-xl sm:rounded-2xl border font-bold text-fluid-sm transition active:scale-95 ${
+                    isMorning
+                      ? "bg-orange-50 hover:bg-orange-100 border-orange-300 text-orange-700 shadow-xs"
+                      : "bg-indigo-50 hover:bg-indigo-100 border-indigo-300 text-indigo-700 shadow-xs"
+                  }`}
+                  title="Xem hóa đơn ngay mà không tắt khung tạo đơn"
+                >
+                  <ReceiptText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Xem hóa đơn</span>
+                  {isPaid && (
+                    <span
+                      className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+                      title="Đã đánh dấu nhận tiền"
+                    />
+                  )}
+                </button>
               </div>
             </div>
 
@@ -561,6 +725,17 @@ export default function OrderRowModal({
         onClose={() => setIsApartmentPickerOpen(false)}
         onSelect={(code) => setRoomOrAddress(code)}
         currentValue={roomOrAddress}
+      />
+
+      {/* Popup xem trước hóa đơn chồng lên trên mà không tắt modal tạo đơn */}
+      <PaymentBillModal
+        order={previewOrder}
+        dishes={dishes}
+        isAdmin={isAdmin}
+        onClose={() => setIsInvoiceOpen(false)}
+        onConfirmCash={() => handleToggleDraftCashPayment()}
+        onUpdateDiscount={(_, nextDiscount) => setDiscountAmount(nextDiscount)}
+        onUpdateShipping={(_, nextShipping) => setShippingAmount(nextShipping)}
       />
     </>
   );

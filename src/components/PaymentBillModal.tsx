@@ -161,6 +161,18 @@ export default function PaymentBillModal({
     };
   }, [qrUrl, order?.isPaid]);
 
+  useEffect(() => {
+    if (!order) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [order, onClose]);
+
   if (!order) return null;
 
   const payable = subtotal - discount + shipping;
@@ -436,19 +448,30 @@ export default function PaymentBillModal({
                   </tr>
                 </thead>
                 <tbody>
-                  {lines.map((line) => (
-                    <tr key={line.dishId}>
-                      <td className="border-b border-slate-100 px-2.5 py-2.5 font-semibold text-slate-900">
-                        {line.name}
-                      </td>
-                      <td className="border-b border-slate-100 px-2.5 py-2.5 text-left tabular-nums text-slate-600 whitespace-nowrap">
-                        {formatQuantity(line.qty)} × {plainVnd(line.price)}
-                      </td>
-                      <td className="border-b border-slate-100 px-2.5 py-2.5 text-right font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                        {plainVnd(line.qty * line.price)}
+                  {lines.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={3}
+                        className="border-b border-slate-100 px-2.5 py-4 text-center italic text-slate-400"
+                      >
+                        Chưa chọn món nào
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    lines.map((line) => (
+                      <tr key={line.dishId}>
+                        <td className="border-b border-slate-100 px-2.5 py-2.5 font-semibold text-slate-900">
+                          {line.name}
+                        </td>
+                        <td className="border-b border-slate-100 px-2.5 py-2.5 text-left tabular-nums text-slate-600 whitespace-nowrap">
+                          {formatQuantity(line.qty)} × {plainVnd(line.price)}
+                        </td>
+                        <td className="border-b border-slate-100 px-2.5 py-2.5 text-right font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                          {plainVnd(line.qty * line.price)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
 

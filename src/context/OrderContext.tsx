@@ -415,8 +415,12 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
 
     const cleanItems = normalizeOrderItems(data.items);
     const dishMap = new Map(dishes.map((d) => [d.id, d]));
+    const now = new Date().toISOString();
+    const isPaid = !!data.isPaid;
+    const discountAmount = Math.max(0, Math.round(data.discountAmount || 0));
+    const shippingAmount = Math.max(0, Math.round(data.shippingAmount || 0));
     const newRow: OrderRow = {
-      id: `row-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: data.id || `row-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       stt: data.stt || newStt,
       session: rowSession,
       customerName: data.customerName || '',
@@ -425,10 +429,19 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       items: cleanItems,
       unitPrices: buildOrderUnitPrices(cleanItems, dishMap, data.unitPrices),
       extraNote: data.extraNote || '',
-      status: data.status || 'pending',
+      status: isPaid ? 'paid' : (data.status || 'pending'),
       hasCheckmark: false,
       isDelivered: !!data.isDelivered,
-      createdAt: new Date().toISOString(),
+      ...(discountAmount > 0 ? { discountAmount } : {}),
+      ...(shippingAmount > 0 ? { shippingAmount } : {}),
+      ...(isPaid
+        ? {
+            isPaid: true,
+            paymentMethod: data.paymentMethod || 'cash',
+            paidAt: data.paidAt || now,
+          }
+        : {}),
+      createdAt: data.createdAt || now,
     };
 
     const newOrders = [...dailySheet.orders, newRow];
