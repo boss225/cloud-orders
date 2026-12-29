@@ -604,6 +604,7 @@ export default function FinancePage() {
             itemsSummary: summaryParts.join(', '),
             totalAmount: total,
             isPaid: Boolean(order.isPaid),
+            isDelivered: Boolean(order.isDelivered),
             paymentMethod: order.paymentMethod,
             paidAt: order.paidAt,
             createdAt: order.createdAt || '',
@@ -630,6 +631,7 @@ export default function FinancePage() {
             itemsSummary: summaryParts.join(', '),
             totalAmount: debt.totalAmount || 0,
             isPaid: Boolean(debt.isPaid),
+            isDelivered: true,
             paymentMethod: debt.paymentMethod,
             paidAt: debt.paidAt,
             createdAt: debt.createdAt || '',
@@ -1021,7 +1023,7 @@ export default function FinancePage() {
 
         {/* Custom Month / Date Range Picker Drawer */}
         {isCustomPickerOpen && (
-          <div className="p-3.5 rounded-2xl bg-white border border-blue-200 shadow-lg space-y-3 animate-fadeIn">
+          <div className="p-3.5 rounded-2xl bg-white border border-blue-200 shadow-lg space-y-3 overflow-hidden animate-fadeIn">
             <div className="flex items-center justify-between">
               <span className="text-fluid-xs font-black text-slate-800">
                 Chọn kỳ tùy chỉnh
@@ -1035,12 +1037,12 @@ export default function FinancePage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 min-w-0">
                 <label className="block text-fluid-2xs font-bold text-slate-600">
                   Theo tháng cụ thể
                 </label>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <input
                     type="month"
                     value={period.customMonth}
@@ -1052,7 +1054,7 @@ export default function FinancePage() {
                         customMonth: e.target.value,
                       }))
                     }
-                    className="finance-input min-h-[40px] flex-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-xs font-bold outline-none focus:border-blue-500"
+                    className="finance-input min-h-[40px] min-w-0 w-full flex-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-xs font-bold outline-none focus:border-blue-500"
                   />
                   <button
                     type="button"
@@ -1060,45 +1062,62 @@ export default function FinancePage() {
                       setPeriod((prev) => ({ ...prev, preset: 'custom_month' }));
                       setIsCustomPickerOpen(false);
                     }}
-                    className="min-h-[40px] px-4 py-1.5 rounded-xl bg-blue-600 active:scale-95 text-white text-fluid-xs font-bold touch-manipulation"
+                    className="min-h-[40px] px-4 py-1.5 rounded-xl bg-blue-600 active:scale-95 text-white text-fluid-xs font-bold shrink-0 touch-manipulation"
                   >
                     Xem
                   </button>
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 min-w-0">
                 <label className="block text-fluid-2xs font-bold text-slate-600">
                   Theo khoảng ngày
                 </label>
-                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
-                  <input
-                    type="date"
-                    value={period.customFrom}
-                    onChange={(e) =>
-                      e.target.value &&
-                      setPeriod((prev) => ({
-                        ...prev,
-                        preset: 'custom_range',
-                        customFrom: e.target.value,
-                      }))
-                    }
-                    className="finance-input min-h-[40px] w-full px-2 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-2xs font-bold outline-none focus:border-blue-500"
-                  />
-                  <span className="text-slate-400 font-bold text-center">→</span>
-                  <input
-                    type="date"
-                    value={period.customTo}
-                    onChange={(e) =>
-                      e.target.value &&
-                      setPeriod((prev) => ({
-                        ...prev,
-                        preset: 'custom_range',
-                        customTo: e.target.value,
-                      }))
-                    }
-                    className="finance-input min-h-[40px] w-full px-2 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-2xs font-bold outline-none focus:border-blue-500"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-1.5">
+                  <div className="flex items-center gap-2 sm:block min-w-0">
+                    <span className="sm:hidden text-[11px] font-bold text-slate-500 w-14 shrink-0">
+                      Từ ngày
+                    </span>
+                    <input
+                      type="date"
+                      aria-label="Từ ngày"
+                      value={period.customFrom}
+                      onChange={(e) =>
+                        e.target.value &&
+                        setPeriod((prev) => ({
+                          ...prev,
+                          preset: 'custom_range',
+                          customFrom: e.target.value,
+                        }))
+                      }
+                      className="finance-input min-h-[40px] min-w-0 w-full flex-1 px-2.5 sm:px-2 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-xs sm:text-fluid-2xs font-bold outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <span
+                    className="hidden sm:inline text-slate-400 font-bold text-center"
+                    aria-hidden="true"
+                  >
+                    →
+                  </span>
+                  <div className="flex items-center gap-2 sm:block min-w-0">
+                    <span className="sm:hidden text-[11px] font-bold text-slate-500 w-14 shrink-0">
+                      Đến ngày
+                    </span>
+                    <input
+                      type="date"
+                      aria-label="Đến ngày"
+                      value={period.customTo}
+                      onChange={(e) =>
+                        e.target.value &&
+                        setPeriod((prev) => ({
+                          ...prev,
+                          preset: 'custom_range',
+                          customTo: e.target.value,
+                        }))
+                      }
+                      className="finance-input min-h-[40px] min-w-0 w-full flex-1 px-2.5 sm:px-2 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-xs sm:text-fluid-2xs font-bold outline-none focus:border-blue-500"
+                    />
+                  </div>
                 </div>
                 <button
                   type="button"

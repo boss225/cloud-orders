@@ -32,6 +32,7 @@ export interface FinanceOrderEntry {
   itemsSummary: string;
   totalAmount: number;
   isPaid: boolean;
+  isDelivered: boolean;
   paymentMethod?: 'cash' | 'bank_transfer';
   paidAt?: string;
   createdAt: string;

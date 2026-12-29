@@ -9,6 +9,7 @@ import {
   RotateCcw,
   CheckCircle2,
   Clock,
+  Truck,
   Archive,
   Download,
   ChevronRight,
@@ -65,7 +66,7 @@ export default function DebtsTab({
   onSelectAllTimePeriod,
   onOpenBill,
 }: Props) {
-  const [subTab, setSubTab] = useState<'unpaid' | 'paid'>('unpaid');
+  const [subTab, setSubTab] = useState<'unpaid' | 'undelivered' | 'paid'>('unpaid');
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'amount_desc'>('date_desc');
@@ -76,13 +77,23 @@ export default function DebtsTab({
   const selectAllRef = useRef<HTMLInputElement>(null);
   const lastToggledIdRef = useRef<string | null>(null);
 
+  const periodUndeliveredOrders = useMemo(
+    () => periodUnpaidOrders.filter((o) => !o.isDelivered),
+    [periodUnpaidOrders]
+  );
+
   const totalPeriodUnpaid = useMemo(
     () => periodUnpaidOrders.reduce((s, o) => s + o.totalAmount, 0),
     [periodUnpaidOrders]
   );
 
   const filteredList = useMemo(() => {
-    const base = subTab === 'unpaid' ? periodUnpaidOrders : periodPaidOrders;
+    const base =
+      subTab === 'unpaid'
+        ? periodUnpaidOrders
+        : subTab === 'undelivered'
+          ? periodUndeliveredOrders
+          : periodPaidOrders;
     const q = removeVietnameseTones(deferredSearch.trim());
 
     const filtered = base.filter((entry) => {
@@ -109,7 +120,15 @@ export default function DebtsTab({
       }
       return b.date.localeCompare(a.date) || b.stt - a.stt;
     });
-  }, [subTab, periodUnpaidOrders, periodPaidOrders, deferredSearch, sortBy, paidMethodFilter]);
+  }, [
+    subTab,
+    periodUnpaidOrders,
+    periodUndeliveredOrders,
+    periodPaidOrders,
+    deferredSearch,
+    sortBy,
+    paidMethodFilter,
+  ]);
 
   // Clear selection when leaving unpaid sub-tab or when period changes
   useEffect(() => {
@@ -119,9 +138,11 @@ export default function DebtsTab({
     }
   }, [subTab]);
 
-  // Keep selectedIds pruned to currently unpaid orders in this period
+  // Keep selectedIds pruned to currently unpaid & delivered orders in this period
   useEffect(() => {
-    const validIds = new Set(periodUnpaidOrders.map((e) => e.id));
+    const validIds = new Set(
+      periodUnpaidOrders.filter((e) => e.isDelivered).map((e) => e.id)
+    );
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev;
       let changed = false;
@@ -137,11 +158,17 @@ export default function DebtsTab({
     });
   }, [periodUnpaidOrders]);
 
-  // Only operate on currently visible unpaid orders so hidden/filtered-out rows are never affected
+  // Only delivered unpaid orders in the current visible list can be selected for bulk payment
+  const selectableVisibleEntries = useMemo(() => {
+    if (subTab !== 'unpaid') return [];
+    return filteredList.filter((e) => !e.isPaid && e.isDelivered);
+  }, [subTab, filteredList]);
+
+  // Only operate on currently visible selectable unpaid orders so hidden/undelivered rows are never affected
   const selectedEntries = useMemo(() => {
     if (subTab !== 'unpaid' || selectedIds.size === 0) return [];
-    return filteredList.filter((e) => !e.isPaid && selectedIds.has(e.id));
-  }, [subTab, filteredList, selectedIds]);
+    return selectableVisibleEntries.filter((e) => selectedIds.has(e.id));
+  }, [subTab, selectableVisibleEntries, selectedIds]);
 
   const selectedTotalAmount = useMemo(
     () => selectedEntries.reduce((sum, e) => sum + e.totalAmount, 0),
@@ -150,8 +177,8 @@ export default function DebtsTab({
 
   const allVisibleSelected =
     subTab === 'unpaid' &&
-    filteredList.length > 0 &&
-    selectedEntries.length === filteredList.length;
+    selectableVisibleEntries.length > 0 &&
+    selectedEntries.length === selectableVisibleEntries.length;
   const someVisibleSelected = selectedEntries.length > 0 && !allVisibleSelected;
 
   useEffect(() => {
@@ -161,9 +188,9 @@ export default function DebtsTab({
   }, [someVisibleSelected]);
 
   const handleToggleSelectAll = () => {
-    if (isBulkBusy) return;
+    if (isBulkBusy || selectableVisibleEntries.length === 0) return;
     if (allVisibleSelected) {
-      const visibleIds = new Set(filteredList.map((e) => e.id));
+      const visibleIds = new Set(selectableVisibleEntries.map((e) => e.id));
       setSelectedIds((prev) => {
         const next = new Set(prev);
         for (const id of Array.from(visibleIds)) next.delete(id);
@@ -172,7 +199,7 @@ export default function DebtsTab({
     } else {
       setSelectedIds((prev) => {
         const next = new Set(prev);
-        for (const e of filteredList) next.add(e.id);
+        for (const e of selectableVisibleEntries) next.add(e.id);
         return next;
       });
     }
@@ -180,6 +207,9 @@ export default function DebtsTab({
 
   const handleToggleRow = (entryId: string, shiftKey = false) => {
     if (isBulkBusy) return;
+    const targetEntry = filteredList.find((e) => e.id === entryId);
+    if (!targetEntry || targetEntry.isPaid || !targetEntry.isDelivered) return;
+
     setSelectedIds((prev) => {
       const next = new Set(prev);
       const willSelect = !next.has(entryId);
@@ -190,9 +220,10 @@ export default function DebtsTab({
         if (startIdx !== -1 && endIdx !== -1) {
           const [from, to] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
           for (let i = from; i <= to; i++) {
-            const id = filteredList[i].id;
-            if (willSelect) next.add(id);
-            else next.delete(id);
+            const row = filteredList[i];
+            if (row.isPaid || !row.isDelivered) continue;
+            if (willSelect) next.add(row.id);
+            else next.delete(row.id);
           }
           return next;
         }
@@ -237,11 +268,17 @@ export default function DebtsTab({
         e.roomOrAddress,
         e.itemsSummary,
         e.totalAmount,
-        e.isPaid ? 'Đã trả' : 'Chưa trả',
+        e.isPaid ? 'Đã trả' : !e.isDelivered ? 'Chưa giao' : 'Chưa trả',
         e.isPaid ? (e.paymentMethod === 'bank_transfer' ? 'Chuyển khoản' : 'Tiền mặt') : '',
         e.paidAt ? formatTimeVN(e.paidAt) : '',
       ]),
-      `${subTab === 'unpaid' ? 'khach-dang-no' : 'don-da-tra'}-${getTodayString()}.csv`
+      `${
+        subTab === 'unpaid'
+          ? 'khach-dang-no'
+          : subTab === 'undelivered'
+            ? 'don-chua-giao'
+            : 'don-da-tra'
+      }-${getTodayString()}.csv`
     );
   };
 
@@ -320,34 +357,49 @@ export default function DebtsTab({
       {/* Sub-tabs & Controls: 2 tight rows on mobile, 1 row on desktop */}
       <section className="finance-card rounded-xl sm:rounded-2xl overflow-clip">
         <div className="px-2 py-1.5 sm:px-3 sm:py-2 border-b border-slate-100 flex flex-col md:flex-row md:items-center gap-1.5 sm:gap-2">
-          {/* Row 1 on mobile / Left on desktop: Unpaid-Paid switcher + mobile CSV */}
+          {/* Row 1 on mobile / Left on desktop: Unpaid-Undelivered-Paid switcher + mobile CSV */}
           <div className="flex items-center justify-between gap-1.5 shrink-0">
-            <div className="flex-1 md:flex-initial grid grid-cols-2 md:inline-flex bg-slate-100 p-0.5 rounded-lg">
+            <div className="flex-1 md:flex-initial grid grid-cols-3 md:inline-flex bg-slate-100 p-0.5 rounded-lg">
               <button
                 type="button"
                 onClick={() => setSubTab('unpaid')}
-                className={`h-7 px-2 sm:px-2.5 rounded-md text-xs font-bold transition flex items-center justify-center gap-1 touch-manipulation ${
+                className={`h-7 px-1.5 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 touch-manipulation whitespace-nowrap ${
                   subTab === 'unpaid'
                     ? 'bg-white text-amber-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
-                <span>Đang nợ</span>
+                <Clock className="hidden sm:inline w-3.5 h-3.5 shrink-0" />
+                <span>Nợ</span>
                 <span className="px-1.5 py-[1px] rounded-full bg-amber-100 text-amber-800 text-[10px] font-black tabular-nums">
                   {periodUnpaidOrders.length}
                 </span>
               </button>
               <button
                 type="button"
+                onClick={() => setSubTab('undelivered')}
+                className={`h-7 px-1.5 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 touch-manipulation whitespace-nowrap ${
+                  subTab === 'undelivered'
+                    ? 'bg-white text-slate-800 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Truck className="hidden sm:inline w-3.5 h-3.5 shrink-0" />
+                <span>Chưa giao</span>
+                <span className="px-1.5 py-[1px] rounded-full bg-slate-200 text-slate-700 text-[10px] font-black tabular-nums">
+                  {periodUndeliveredOrders.length}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setSubTab('paid')}
-                className={`h-7 px-2 sm:px-2.5 rounded-md text-xs font-bold transition flex items-center justify-center gap-1 touch-manipulation ${
+                className={`h-7 px-1.5 sm:px-2.5 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center justify-center gap-1 touch-manipulation whitespace-nowrap ${
                   subTab === 'paid'
                     ? 'bg-white text-emerald-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <CheckCircle2 className="hidden sm:inline w-3.5 h-3.5 shrink-0" />
                 <span>Đã trả</span>
                 <span className="px-1.5 py-[1px] rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black tabular-nums">
                   {periodPaidOrders.length}
@@ -425,8 +477,8 @@ export default function DebtsTab({
           </div>
         </div>
 
-        {/* Sticky Bulk Selection & Quick Collect Bar (Unpaid sub-tab) */}
-        {subTab === 'unpaid' && filteredList.length > 0 && (
+        {/* Sticky Bulk Selection & Quick Collect Bar (Unpaid sub-tab, delivered orders only) */}
+        {subTab === 'unpaid' && selectableVisibleEntries.length > 0 && (
           <div
             className={`sticky top-[88px] sm:top-[56px] z-20 px-2.5 sm:px-3 py-1 sm:py-1.5 border-b flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 transition-colors ${
               selectedEntries.length > 0
@@ -444,21 +496,21 @@ export default function DebtsTab({
                   disabled={isBulkBusy}
                   aria-label={
                     allVisibleSelected
-                      ? 'Bỏ chọn tất cả đơn đang hiển thị'
-                      : 'Chọn tất cả đơn đang hiển thị'
+                      ? 'Bỏ chọn tất cả đơn đã giao đang hiển thị'
+                      : 'Chọn tất cả đơn đã giao đang hiển thị'
                   }
                   className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 accent-blue-600 cursor-pointer disabled:opacity-50"
                 />
                 {selectedEntries.length > 0 ? (
                   <span className="text-[11px] sm:text-xs font-extrabold text-slate-900 tabular-nums">
-                    Chọn {selectedEntries.length}/{filteredList.length}
+                    Chọn {selectedEntries.length}/{selectableVisibleEntries.length}
                     <span className="ml-1 text-amber-700">
                       · {formatVnd(selectedTotalAmount)}
                     </span>
                   </span>
                 ) : (
                   <span className="text-[11px] sm:text-xs font-bold text-slate-700 tabular-nums">
-                    Chọn tất cả ({filteredList.length})
+                    Chọn tất cả ({selectableVisibleEntries.length})
                   </span>
                 )}
               </label>
@@ -527,7 +579,9 @@ export default function DebtsTab({
             <div className="text-xs text-slate-400">
               {subTab === 'unpaid'
                 ? `Không có đơn nợ nào trong ${isAllTime ? 'toàn thời gian' : periodLabel} 🎉`
-                : 'Chưa có đơn đã thanh toán nào trong kỳ này'}
+                : subTab === 'undelivered'
+                  ? `Không có đơn chưa giao nào trong ${isAllTime ? 'toàn thời gian' : periodLabel} 🎉`
+                  : 'Chưa có đơn đã thanh toán nào trong kỳ này'}
             </div>
             {subTab === 'unpaid' && hasOtherPeriodUnpaid && onSelectAllTimePeriod && !searchQuery.trim() && (
               <button
@@ -544,7 +598,8 @@ export default function DebtsTab({
           <div className="divide-y divide-slate-100">
             {filteredList.map((entry) => {
               const isBusy = isBulkBusy || busyOrderId === entry.id;
-              const isSelected = !entry.isPaid && selectedIds.has(entry.id);
+              const isSelectable = !entry.isPaid && entry.isDelivered;
+              const isSelected = isSelectable && selectedIds.has(entry.id);
               const title =
                 [entry.customerName, entry.roomOrAddress].filter(Boolean).join(' · ') ||
                 `Đơn #${entry.stt}`;
@@ -552,30 +607,44 @@ export default function DebtsTab({
               const renderActionButtons = (compactMobile: boolean) =>
                 !entry.isPaid ? (
                   <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => onSetOrderPaid(entry, 'cash')}
-                      className={`h-6 sm:h-7 ${
-                        compactMobile ? 'px-2' : 'px-2.5'
-                      } rounded-md sm:rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.97] disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition touch-manipulation whitespace-nowrap`}
-                      title="Đánh dấu đã thu tiền mặt"
-                    >
-                      <Banknote className="hidden sm:inline w-3.5 h-3.5" />
-                      <span>TM</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => onSetOrderPaid(entry, 'bank_transfer')}
-                      className={`h-6 sm:h-7 ${
-                        compactMobile ? 'px-2' : 'px-2.5'
-                      } rounded-md sm:rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-[0.97] disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition touch-manipulation whitespace-nowrap`}
-                      title="Đánh dấu đã nhận chuyển khoản"
-                    >
-                      <CreditCard className="hidden sm:inline w-3.5 h-3.5" />
-                      <span>CK</span>
-                    </button>
+                    {!entry.isDelivered ? (
+                      <span
+                        className={`h-6 sm:h-7 ${
+                          compactMobile ? 'px-2.5' : 'px-3 sm:min-w-[115px]'
+                        } rounded-md sm:rounded-lg bg-slate-200/85 text-slate-500 text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap select-none cursor-default`}
+                        title="Đơn chưa giao"
+                      >
+                        <Truck className="hidden sm:inline w-3.5 h-3.5" />
+                        <span>Chưa giao</span>
+                      </span>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => onSetOrderPaid(entry, 'cash')}
+                          className={`h-6 sm:h-7 ${
+                            compactMobile ? 'px-2' : 'px-2.5'
+                          } rounded-md sm:rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.97] disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition touch-manipulation whitespace-nowrap`}
+                          title="Đánh dấu đã thu tiền mặt"
+                        >
+                          <Banknote className="hidden sm:inline w-3.5 h-3.5" />
+                          <span>TM</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => onSetOrderPaid(entry, 'bank_transfer')}
+                          className={`h-6 sm:h-7 ${
+                            compactMobile ? 'px-2' : 'px-2.5'
+                          } rounded-md sm:rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-[0.97] disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition touch-manipulation whitespace-nowrap`}
+                          title="Đánh dấu đã nhận chuyển khoản"
+                        >
+                          <CreditCard className="hidden sm:inline w-3.5 h-3.5" />
+                          <span>CK</span>
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => onOpenBill(entry)}
@@ -633,16 +702,21 @@ export default function DebtsTab({
                       : 'hover:bg-slate-50/70'
                   }`}
                 >
-                  {/* Checkbox (unpaid only) */}
-                  {!entry.isPaid && (
+                  {/* Checkbox (unpaid tab only; disabled for undelivered orders) */}
+                  {subTab === 'unpaid' && !entry.isPaid && (
                     <button
                       type="button"
                       role="checkbox"
                       aria-checked={isSelected}
-                      aria-label={`Chọn đơn ${title}`}
-                      disabled={isBulkBusy}
+                      aria-label={
+                        entry.isDelivered
+                          ? `Chọn đơn ${title}`
+                          : `Đơn ${title} chưa giao nên chưa thể chọn thu tiền`
+                      }
+                      title={entry.isDelivered ? undefined : 'Đơn chưa giao chưa thể thu tiền'}
+                      disabled={isBulkBusy || !entry.isDelivered}
                       onClick={(e) => handleToggleRow(entry.id, e.shiftKey)}
-                      className="-ml-0.5 w-6 h-7 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center hover:bg-slate-200/60 active:scale-95 disabled:opacity-40 shrink-0 transition touch-manipulation"
+                      className="-ml-0.5 w-6 h-7 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center hover:bg-slate-200/60 active:scale-95 disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed shrink-0 transition touch-manipulation"
                     >
                       <span
                         className={`w-4 h-4 rounded-[4px] border-[1.75px] flex items-center justify-center transition ${

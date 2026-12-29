@@ -113,6 +113,11 @@
   box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03);
 }
 
+.finance-input {
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* Prevent iOS Safari viewport zoom on focused inputs */
 @media (max-width: 639px) {
   .finance-input {
