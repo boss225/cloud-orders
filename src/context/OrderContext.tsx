@@ -72,6 +72,7 @@ interface OrderContextType {
   toggleDishInDailyMenu: (dishId: string, session?: MenuSession) => Promise<void>;
   setDailyMenuColumns: (dishIds: string[], session?: MenuSession) => Promise<void>;
   copyMenuSession: (from: MenuSession, to: MenuSession) => Promise<void>;
+  swapSessions: () => Promise<void>;
   deleteDailySheet: (dateStr: string) => Promise<void>;
   resetToPhotoData: () => void;
   refreshSalesDays: () => Promise<void>;
@@ -841,6 +842,35 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  // Đảo toàn bộ đơn hàng và menu giữa Ca Sáng <-> Ca Chiều của ngày đang chọn
+  const swapSessions = useCallback(async () => {
+    if (!dailySheet) return;
+
+    const currentMorningIds = dailySheet.morningDishIds ?? dailySheet.dishIds ?? [];
+    const currentAfternoonIds = dailySheet.afternoonDishIds ?? dailySheet.dishIds ?? [];
+    const now = new Date().toISOString();
+
+    const swappedOrders: OrderRow[] = (dailySheet.orders || []).map((row) => ({
+      ...row,
+      session: (row.session || 'morning') === 'morning' ? 'afternoon' : 'morning',
+      updatedAt: now,
+    }));
+
+    const newMorningIds = [...currentAfternoonIds];
+    const newAfternoonIds = [...currentMorningIds];
+
+    setSelectedSession((prev) => (prev === 'morning' ? 'afternoon' : 'morning'));
+
+    await persistSheet({
+      ...dailySheet,
+      morningDishIds: newMorningIds,
+      afternoonDishIds: newAfternoonIds,
+      dishIds: newMorningIds,
+      orders: swappedOrders,
+      updatedAt: now,
+    });
+  }, [dailySheet, persistSheet]);
+
   const deleteDailySheet = useCallback(async (dateStr: string) => {
     // 1. Xóa trên Firebase
     await deleteDailySheetFromFirestore(dateStr);
@@ -917,6 +947,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         toggleDishInDailyMenu,
         setDailyMenuColumns,
         copyMenuSession,
+        swapSessions,
         deleteDailySheet,
         resetToPhotoData,
         refreshSalesDays,

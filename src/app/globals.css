@@ -614,3 +614,51 @@
     }
   }
 }
+
+/* Native modal <dialog> scroll containment & swap confirmation dialog */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.swap-sessions-dialog {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  width: min(26rem, calc(100vw - 1.5rem));
+  max-width: calc(100vw - 1.5rem);
+  overflow: visible;
+  color: inherit;
+}
+
+.swap-sessions-dialog::backdrop {
+  background: rgb(15 23 42 / 0.5);
+  backdrop-filter: blur(2px);
+  transition: opacity 0.16s ease;
+}
+
+.swap-sessions-dialog-panel {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+@starting-style {
+  .swap-sessions-dialog[open] .swap-sessions-dialog-panel {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+
+  .swap-sessions-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swap-sessions-dialog::backdrop,
+  .swap-sessions-dialog-panel {
+    transition: none;
+  }
+}

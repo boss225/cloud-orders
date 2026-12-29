@@ -14,6 +14,7 @@ import { useAuth } from "@/context/AuthContext";
 import { Dish, OrderRow } from "@/types";
 import OrderGridView from "@/components/OrderGridView";
 import PaymentBillModal from "@/components/PaymentBillModal";
+import SwapSessionsDialog from "@/components/SwapSessionsDialog";
 import {
   formatCurrency,
   roundQuantity,
@@ -37,6 +38,7 @@ import {
   RotateCcw,
   ChevronDown,
   Info,
+  ArrowLeftRight,
 } from "lucide-react";
 
 type ViewMode = "table" | "grid";
@@ -389,9 +391,12 @@ export default function OrderSheetTable({
   onScrolledToOrder,
 }: Props) {
   const {
+    selectedDate,
     dailySheet,
     dishes,
     activeDishes,
+    morningDishes,
+    afternoonDishes,
     sessionOrders,
     morningOrders,
     afternoonOrders,
@@ -405,6 +410,7 @@ export default function OrderSheetTable({
     confirmCashPayment,
     updateOrderRow,
     deleteOrderRow,
+    swapSessions,
   } = useOrder();
 
   const { isLoggedIn, isAdmin, openLoginModal } = useAuth();
@@ -413,6 +419,8 @@ export default function OrderSheetTable({
   const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilter>("all");
   const [selectedDishId, setSelectedDishId] = useState<string | null>(null);
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
+  const [isSwappingSessions, setIsSwappingSessions] = useState(false);
+  const swapDialogRef = useRef<HTMLDialogElement>(null);
   const paymentOrder = paymentOrderId
     ? dailySheet?.orders.find((order) => order.id === paymentOrderId) || null
     : null;
@@ -455,6 +463,43 @@ export default function OrderSheetTable({
     setDeliveryFilter("all");
     setSelectedDishId(null);
   }, []);
+
+  const canSwapSessions = useMemo(() => {
+    if (!dailySheet) return false;
+    if (morningOrders.length > 0 || afternoonOrders.length > 0) return true;
+    if (morningDishes.length !== afternoonDishes.length) return true;
+    return morningDishes.some(
+      (dish, index) => dish.id !== afternoonDishes[index]?.id,
+    );
+  }, [
+    dailySheet,
+    morningOrders.length,
+    afternoonOrders.length,
+    morningDishes,
+    afternoonDishes,
+  ]);
+
+  const handleOpenSwapDialog = useCallback(() => {
+    if (!isAdmin) {
+      openLoginModal();
+      return;
+    }
+    if (!canSwapSessions || isSwappingSessions) return;
+    const dialog = swapDialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
+  }, [isAdmin, openLoginModal, canSwapSessions, isSwappingSessions]);
+
+  const handleConfirmSwapSessions = useCallback(async () => {
+    if (!isAdmin || isSwappingSessions) return;
+    setIsSwappingSessions(true);
+    try {
+      await swapSessions();
+    } finally {
+      setIsSwappingSessions(false);
+    }
+  }, [isAdmin, isSwappingSessions, swapSessions]);
 
   const allDishesMap = useMemo(() => {
     const map = new Map<string, Dish>();
@@ -612,7 +657,7 @@ export default function OrderSheetTable({
       {/* Top Bar: Session Switcher, View Toggle, Search & Bếp */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 shrink-0">
         {/* Hàng 1 trên mobile: Ca Sáng/Chiều + Nút chuyển Bảng/Lưới */}
-        <div className="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2 min-w-0">
+        <div className="flex items-center justify-between sm:justify-start gap-1 min-w-0">
           {/* Session Switcher Tabs (Ca Sáng / Ca Chiều) */}
           <div className="flex-1 sm:flex-initial flex items-center bg-slate-200/80 rounded-xl sm:rounded-2xl border border-slate-300/80 shadow-xs">
             <button
@@ -665,6 +710,31 @@ export default function OrderSheetTable({
               </span>
             </button>
           </div>
+
+          {/* Nút đảo đơn và menu giữa Ca Sáng và Ca Chiều */}
+          <button
+            type="button"
+            onClick={handleOpenSwapDialog}
+            disabled={!isAdmin || !canSwapSessions || isSwappingSessions}
+            aria-label="Đảo đơn và menu giữa Ca Sáng và Ca Chiều"
+            title={
+              !isAdmin
+                ? "Chỉ tài khoản Admin mới có quyền đảo đơn và menu"
+                : !canSwapSessions
+                  ? "Chưa có đơn hoặc menu khác nhau để đảo"
+                  : "Đảo đơn và menu (Sáng ↔ Chiều)"
+            }
+            className={`self-stretch shrink-0 flex items-center justify-center px-1.5 rounded-xl border shadow-xs transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 ${
+              !isAdmin || !canSwapSessions || isSwappingSessions
+                ? "bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed"
+                : "bg-white border-slate-300/80 text-slate-700 hover:text-orange-600 hover:border-orange-300 hover:bg-orange-50/70"
+            }`}
+          >
+            <ArrowLeftRight
+              className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isSwappingSessions ? "animate-pulse" : ""}`}
+              aria-hidden="true"
+            />
+          </button>
 
           {/* View Mode Switcher: Bảng / Lưới */}
           <div
@@ -1265,6 +1335,15 @@ export default function OrderSheetTable({
           </table>
         </div>
       )}
+      <SwapSessionsDialog
+        dialogRef={swapDialogRef}
+        dateStr={selectedDate}
+        morningOrderCount={morningOrders.length}
+        afternoonOrderCount={afternoonOrders.length}
+        morningDishCount={morningDishes.length}
+        afternoonDishCount={afternoonDishes.length}
+        onConfirm={handleConfirmSwapSessions}
+      />
       <PaymentBillModal
         order={paymentOrder}
         dishes={dishes}

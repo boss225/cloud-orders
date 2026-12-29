@@ -92,7 +92,7 @@ export function buildBankTransferPushPayload(
   let url = '/admin/invoice';
 
   if (settleResult?.settled && settleResult.order) {
-    title = `Nhận ${amountText} · ${evt.orderCode}`;
+    title = `Nhận ${amountText} · ${customerLabel || evt.orderCode}`;
     body = customerLabel
       ? `${customerLabel} đã chuyển khoản thanh toán`
       : `Đơn ${evt.orderCode} đã chuyển khoản thanh toán`;
