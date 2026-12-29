@@ -9,10 +9,12 @@ import {
   subscribeDishes,
   subscribeDailySheet,
   subscribeAllSheets,
+  fetchDailySheetFromServer,
   deleteDailySheetFromFirestore,
 } from '@/lib/firestoreSync';
 import { getFirebaseInstance } from '@/lib/firebase';
 import { useAuth } from '@/context/AuthContext';
+import { BANK_SYNC_EVENT, BankSyncEventDetail } from '@/context/PushNotificationContext';
 import {
   getTodayString,
   getCurrentHourVN,
@@ -127,8 +129,15 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   const hasLoadedSheetRef = useRef(false);
   const hasLoadedDishesRef = useRef(false);
   const loadErrorRef = useRef<string | null>(null);
+  const selectedDateRef = useRef<string>(selectedDate);
+  const hiddenAtRef = useRef<number | null>(null);
+  const lastServerSheetFetchRef = useRef<number>(0);
   const latestSheetsByDateRef = useRef<Map<string, DailySheet>>(new Map());
   const sheetWriteQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+
+  useEffect(() => {
+    selectedDateRef.current = selectedDate;
+  }, [selectedDate]);
 
   useEffect(() => {
     const map = new Map<string, DailySheet>();
@@ -179,24 +188,115 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     setIsFirebaseConfigured(getFirebaseInstance().isConfigured);
   }, []);
 
-  // Tự động kết nối lại khi mạng khôi phục hoặc quay lại app từ nền (PWA/Safari) nếu dữ liệu bị lỗi hoặc chưa tải xong
+  const refreshSheetFromServer = useCallback(
+    async (dateStr?: string, opts?: { force?: boolean }) => {
+      if (!canAccessAdminData) return;
+      const targetDate = dateStr || selectedDateRef.current;
+      const nowMs = Date.now();
+      if (!opts?.force && nowMs - lastServerSheetFetchRef.current < 1500) {
+        return;
+      }
+      lastServerSheetFetchRef.current = nowMs;
+      try {
+        const remote = await fetchDailySheetFromServer(targetDate);
+        const cleanedSheet: DailySheet = remote
+          ? {
+              ...remote,
+              orders: remote.orders.filter((o) => !isSampleOrderId(o.id)),
+            }
+          : emptySheet(targetDate);
+
+        if (remote) {
+          latestSheetsByDateRef.current.set(targetDate, cleanedSheet);
+          setAllDailySheets((prev) => {
+            const exists = prev.some((s) => s.date === targetDate);
+            return exists
+              ? prev.map((s) => (s.date === targetDate ? cleanedSheet : s))
+              : [...prev, cleanedSheet];
+          });
+        }
+        if (targetDate === selectedDateRef.current) {
+          hasLoadedSheetRef.current = true;
+          setDailySheet(cleanedSheet);
+          setLoadError(null);
+          setIsLoading(false);
+        }
+      } catch (err) {
+        console.warn(`[OrderContext] Đồng bộ lại sheet ${targetDate} từ server thất bại:`, err);
+      }
+    },
+    [canAccessAdminData],
+  );
+
+  // Tự động đồng bộ ngay khi có Push Notification, khi mở lại app từ nền (PWA/Safari), hoặc khi mạng khôi phục
   useEffect(() => {
     if (typeof window === 'undefined' || isAuthLoading || !canAccessAdminData) return;
 
-    const handleRecover = () => {
-      if (document.visibilityState === 'hidden') return;
-      if (loadErrorRef.current || !hasLoadedSheetRef.current || !hasLoadedDishesRef.current) {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+        return;
+      }
+      const hiddenDuration = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0;
+      hiddenAtRef.current = null;
+      refreshSheetFromServer(selectedDateRef.current);
+      if (
+        hiddenDuration >= 15000 ||
+        loadErrorRef.current ||
+        !hasLoadedSheetRef.current ||
+        !hasLoadedDishesRef.current
+      ) {
         retryLoad();
       }
     };
 
-    window.addEventListener('online', handleRecover);
-    document.addEventListener('visibilitychange', handleRecover);
-    return () => {
-      window.removeEventListener('online', handleRecover);
-      document.removeEventListener('visibilitychange', handleRecover);
+    const handleOnline = () => {
+      refreshSheetFromServer(selectedDateRef.current, { force: true });
+      retryLoad();
     };
-  }, [isAuthLoading, canAccessAdminData, retryLoad]);
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        refreshSheetFromServer(selectedDateRef.current, { force: true });
+        retryLoad();
+      }
+    };
+
+    const handleBankSync = (event: Event) => {
+      const detail = (event as CustomEvent<BankSyncEventDetail>).detail;
+      let targetDate: string | undefined;
+      const rawUrl = detail?.payload?.url;
+      if (rawUrl) {
+        try {
+          const parsed = new URL(rawUrl, window.location.origin);
+          const dateParam = parsed.searchParams.get('date');
+          if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+            targetDate = dateParam;
+          }
+        } catch {
+          // Ignore malformed URL
+        }
+      }
+      if (detail?.source === 'focus' && targetDate && targetDate !== selectedDateRef.current) {
+        setSelectedDate(targetDate);
+      }
+      refreshSheetFromServer(targetDate || selectedDateRef.current, { force: true });
+      if (targetDate && targetDate !== selectedDateRef.current) {
+        refreshSheetFromServer(selectedDateRef.current, { force: true });
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener(BANK_SYNC_EVENT, handleBankSync);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener(BANK_SYNC_EVENT, handleBankSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isAuthLoading, canAccessAdminData, retryLoad, refreshSheetFromServer]);
 
   // Dữ liệu đã nằm hết trên Firebase (realtime) nên không cần làm mới thủ công
   const refreshSalesDays = useCallback(async () => {}, []);
@@ -269,29 +369,34 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     }
 
     let active = true;
-    let receivedSnapshot = false;
+    let receivedServerSnapshot = false;
     hasLoadedSheetRef.current = false;
     setIsLoading(true);
     setLoadError(null);
 
     const unsubscribe = subscribeDailySheet(
       selectedDate,
-      (remote) => {
+      (remote, meta) => {
         if (!active) return;
-        receivedSnapshot = true;
-        hasLoadedSheetRef.current = true;
-        retryCountRef.current = 0;
-        clearScheduledRetry();
-        setLoadError(null);
+        const fromCache = Boolean(meta?.fromCache);
+        if (!fromCache) {
+          receivedServerSnapshot = true;
+          hasLoadedSheetRef.current = true;
+          retryCountRef.current = 0;
+          clearScheduledRetry();
+          setLoadError(null);
+        }
         if (remote) {
           setDailySheet({
             ...remote,
             orders: remote.orders.filter((o) => !isSampleOrderId(o.id)),
           });
-        } else {
+        } else if (!fromCache) {
           setDailySheet(emptySheet(selectedDate));
         }
-        setIsLoading(false);
+        if (!fromCache || remote) {
+          setIsLoading(false);
+        }
       },
       (err) => {
         if (!active) return;
@@ -301,9 +406,9 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
-    // Chống treo kết nối ngầm khi mở app (đặc biệt trên Safari/PWA): nếu quá 10s chưa có phản hồi, tự thử lại hoặc báo lỗi
+    // Chống treo kết nối ngầm khi mở app (đặc biệt trên Safari/PWA): nếu quá 10s chưa có phản hồi từ server, tự thử lại hoặc báo lỗi
     const stallTimer = window.setTimeout(() => {
-      if (!active || receivedSnapshot) return;
+      if (!active || receivedServerSnapshot) return;
       if (retryCountRef.current < 3) {
         retryCountRef.current += 1;
         setSyncVersion((v) => v + 1);
@@ -460,6 +565,10 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     const dishMap = new Map(dishes.map((d) => [d.id, d]));
     const newOrders = dailySheet.orders.map(row => {
       if (row.id === rowId) {
+        const effectiveIsPaid = updates.isPaid !== undefined ? updates.isPaid : row.isPaid;
+        const nextStatus: OrderRow['status'] = effectiveIsPaid
+          ? 'paid'
+          : (updates.status ?? row.status);
         if (updates.items) {
           const cleanItems = normalizeOrderItems(updates.items);
           const unitPrices = buildOrderUnitPrices(
@@ -470,12 +579,13 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
           return {
             ...row,
             ...updates,
+            status: nextStatus,
             items: cleanItems,
             unitPrices,
             updatedAt: new Date().toISOString(),
           };
         }
-        return { ...row, ...updates, updatedAt: new Date().toISOString() };
+        return { ...row, ...updates, status: nextStatus, updatedAt: new Date().toISOString() };
       }
       return row;
     });
@@ -516,7 +626,11 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     const newOrders = dailySheet.orders.map(row => {
       if (row.id === rowId) {
         const isDelivered = !row.isDelivered;
-        const newStatus: OrderRow['status'] = isDelivered ? 'delivered' : 'pending';
+        const newStatus: OrderRow['status'] = row.isPaid
+          ? 'paid'
+          : isDelivered
+            ? 'delivered'
+            : 'pending';
         return {
           ...row,
           isDelivered,

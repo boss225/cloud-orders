@@ -71,6 +71,19 @@ function formatCustomerLabel(order?: SettleOrderResult['order']): string | null 
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
+function formatShortDate(dateStr?: string): string {
+  if (!dateStr) return '';
+  const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : dateStr;
+}
+
+function formatSessionDateLabel(order?: SettleOrderResult['order']): string | null {
+  if (!order) return null;
+  const sessionLabel = order.session === 'afternoon' ? 'Chiều' : 'Sáng';
+  const dateLabel = formatShortDate(order.date);
+  return dateLabel ? `${sessionLabel} ${dateLabel}` : sessionLabel;
+}
+
 function getEndpointHost(endpoint: string): string {
   try {
     return new URL(endpoint).host;
@@ -86,6 +99,8 @@ export function buildBankTransferPushPayload(
   const amountText = evt.amount != null ? `+${formatVnd(evt.amount)}` : 'Tiền vào';
   const bankLabel = evt.bank || 'Chuyển khoản QR';
   const customerLabel = formatCustomerLabel(settleResult?.order);
+  const sessionDateLabel = formatSessionDateLabel(settleResult?.order);
+  const sessionSuffix = sessionDateLabel ? ` (Đơn ${sessionDateLabel})` : '';
 
   let title = `Nhận ${amountText} · ${bankLabel}`;
   let body = evt.content || evt.raw.slice(0, 140);
@@ -94,15 +109,15 @@ export function buildBankTransferPushPayload(
   if (settleResult?.settled && settleResult.order) {
     title = `Nhận ${amountText} · ${customerLabel || evt.orderCode}`;
     body = customerLabel
-      ? `${customerLabel} đã chuyển khoản thanh toán`
-      : `Đơn ${evt.orderCode} đã chuyển khoản thanh toán`;
+      ? `${customerLabel} đã chuyển khoản thanh toán${sessionSuffix}`
+      : `Đơn ${evt.orderCode} đã chuyển khoản thanh toán${sessionSuffix}`;
     url = `/admin?date=${encodeURIComponent(settleResult.order.date)}`;
   } else if (settleResult?.reason === 'amount_mismatch' && settleResult.order) {
     title = `Nhận ${amountText} · Lệch số tiền đơn`;
-    body = `${customerLabel || evt.orderCode} · Cần ${formatVnd(settleResult.order.expectedAmount)} (${bankLabel})`;
+    body = `${customerLabel || evt.orderCode}${sessionSuffix} · Cần ${formatVnd(settleResult.order.expectedAmount)} (${bankLabel})`;
     url = '/admin/invoice';
   } else if (customerLabel) {
-    body = `${customerLabel} · ${evt.content || bankLabel}`;
+    body = `${customerLabel}${sessionSuffix} · ${evt.content || bankLabel}`;
   }
 
   return {

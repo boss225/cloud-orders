@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   Check,
@@ -19,11 +19,13 @@ import { BankEvent } from '@/lib/bankNotification';
 import {
   BankEventsRangeFilter,
   BANK_EVENTS_FILTER_LIMITS,
+  fetchBankEventsFromServer,
   subscribeBankEvents,
   deleteBankEventFromFirestore,
   clearBankEventsInFirestore,
 } from '@/lib/firestoreSync';
 import { useAuth } from '@/context/AuthContext';
+import { BANK_SYNC_EVENT } from '@/context/PushNotificationContext';
 import PushNotificationButton from '@/components/PushNotificationButton';
 
 const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
@@ -129,6 +131,7 @@ export default function InvoicePage() {
   const canAccessAdminData = isLoggedIn && isAdmin;
   const [events, setEvents] = useState<BankEvent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [syncVersion, setSyncVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [copiedApi, setCopiedApi] = useState(false);
@@ -146,10 +149,56 @@ export default function InvoicePage() {
 
   const listTopRef = useRef<HTMLDivElement>(null);
   const statusTypeRef = useRef<'ok' | 'err' | 'idle'>('idle');
+  const dateRangeRef = useRef<BankEventsRangeFilter>(dateRange);
+  const subscribedDayKeyRef = useRef<string>(toLocalDateKey(new Date()));
+  const hiddenAtRef = useRef<number | null>(null);
+  const lastServerFetchAtRef = useRef<number>(0);
 
   useEffect(() => {
     statusTypeRef.current = status.type;
   }, [status.type]);
+
+  useEffect(() => {
+    dateRangeRef.current = dateRange;
+  }, [dateRange]);
+
+  const refreshFromServer = useCallback(
+    async (opts?: { force?: boolean; resubscribe?: boolean }) => {
+      if (!canAccessAdminData) return;
+      const nowMs = Date.now();
+      if (!opts?.force && nowMs - lastServerFetchAtRef.current < 1500) {
+        return;
+      }
+      lastServerFetchAtRef.current = nowMs;
+
+      const currentDayKey = toLocalDateKey(new Date());
+      const dayRolledOver = subscribedDayKeyRef.current !== currentDayKey;
+      const shouldResubscribe = Boolean(
+        opts?.resubscribe || dayRolledOver || statusTypeRef.current === 'err',
+      );
+
+      setIsRefreshing(true);
+      try {
+        const rangeQuery = getDateRangeQuery(dateRangeRef.current);
+        const fresh = await fetchBankEventsFromServer(rangeQuery);
+        setEvents(fresh);
+        setIsLoading(false);
+        setStatus({
+          type: 'ok',
+          msg: `Đồng bộ · ${new Date().toLocaleTimeString('vi-VN')}`,
+        });
+        if (shouldResubscribe) {
+          setSyncVersion((v) => v + 1);
+        }
+      } catch (err) {
+        setIsLoading(false);
+        setStatus({ type: 'err', msg: `Lỗi Firebase: ${(err as Error).message}` });
+      } finally {
+        setIsRefreshing(false);
+      }
+    },
+    [canAccessAdminData],
+  );
 
   // Lắng nghe realtime từ Firebase Firestore theo bộ lọc ngày (Hôm nay / Hôm qua: 100, 7 ngày: 300)
   useEffect(() => {
@@ -165,21 +214,31 @@ export default function InvoicePage() {
     }
 
     let active = true;
-    let receivedSnapshot = false;
+    let receivedServerSnapshot = false;
+    subscribedDayKeyRef.current = toLocalDateKey(new Date());
     setIsLoading(true);
     setStatus({ type: 'idle', msg: 'Đang kết nối Firebase...' });
 
     const rangeQuery = getDateRangeQuery(dateRange);
     const unsubscribe = subscribeBankEvents(
-      (remote) => {
+      (remote, meta) => {
         if (!active) return;
-        receivedSnapshot = true;
+        const fromCache = Boolean(meta?.fromCache);
         setEvents(remote);
         setIsLoading(false);
-        setStatus({
-          type: 'ok',
-          msg: `Đồng bộ · ${new Date().toLocaleTimeString('vi-VN')}`,
-        });
+        if (!fromCache) {
+          receivedServerSnapshot = true;
+          lastServerFetchAtRef.current = Date.now();
+          setStatus({
+            type: 'ok',
+            msg: `Đồng bộ · ${new Date().toLocaleTimeString('vi-VN')}`,
+          });
+        } else if (!receivedServerSnapshot) {
+          setStatus({
+            type: 'idle',
+            msg: 'Đang đồng bộ từ máy chủ...',
+          });
+        }
       },
       (err) => {
         if (!active) return;
@@ -190,9 +249,8 @@ export default function InvoicePage() {
     );
 
     const stallTimer = window.setTimeout(() => {
-      if (!active || receivedSnapshot) return;
-      setIsLoading(false);
-      setStatus({ type: 'err', msg: 'Kết nối Firebase quá lâu' });
+      if (!active || receivedServerSnapshot) return;
+      refreshFromServer({ force: true });
     }, 10000);
 
     return () => {
@@ -200,24 +258,47 @@ export default function InvoicePage() {
       window.clearTimeout(stallTimer);
       unsubscribe();
     };
-  }, [isAuthLoading, canAccessAdminData, dateRange, syncVersion]);
+  }, [isAuthLoading, canAccessAdminData, dateRange, syncVersion, refreshFromServer]);
 
-  // Tự động tải lại khi mạng khôi phục hoặc mở lại tab nếu kết nối trước đó bị lỗi
+  // Tự động đồng bộ ngay khi có Push Notification, khi mở lại tab/PWA từ nền, hoặc khi mạng khôi phục
   useEffect(() => {
     if (typeof window === 'undefined' || isAuthLoading || !canAccessAdminData) return;
-    const handleRecover = () => {
-      if (document.visibilityState === 'hidden') return;
-      if (statusTypeRef.current === 'err') {
-        setSyncVersion((v) => v + 1);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+        return;
+      }
+      const hiddenDuration = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0;
+      hiddenAtRef.current = null;
+      refreshFromServer({ resubscribe: hiddenDuration >= 10000 });
+    };
+
+    const handleOnline = () => {
+      refreshFromServer({ force: true, resubscribe: true });
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        refreshFromServer({ force: true, resubscribe: true });
       }
     };
-    window.addEventListener('online', handleRecover);
-    document.addEventListener('visibilitychange', handleRecover);
-    return () => {
-      window.removeEventListener('online', handleRecover);
-      document.removeEventListener('visibilitychange', handleRecover);
+
+    const handleBankSync = () => {
+      refreshFromServer({ force: true });
     };
-  }, [isAuthLoading, canAccessAdminData]);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener(BANK_SYNC_EVENT, handleBankSync);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener(BANK_SYNC_EVENT, handleBankSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isAuthLoading, canAccessAdminData, refreshFromServer]);
 
   // Tự huỷ trạng thái xác nhận xoá sau 3.5 giây
   useEffect(() => {
@@ -427,17 +508,20 @@ export default function InvoicePage() {
             <span className="tabular-nums">{status.msg}</span>
           </span>
 
-          {status.type === 'err' && (
-            <button
-              type="button"
-              onClick={() => setSyncVersion((v) => v + 1)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-fluid-xs font-bold shadow-xs transition"
-              title="Thử kết nối lại Firebase"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Tải lại</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => refreshFromServer({ force: true, resubscribe: true })}
+            disabled={isRefreshing}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-fluid-xs font-bold transition disabled:opacity-60 ${
+              status.type === 'err'
+                ? 'bg-orange-500 hover:bg-orange-600 text-white shadow-xs'
+                : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+            title="Tải dữ liệu mới nhất trực tiếp từ Firebase"
+          >
+            <RotateCcw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{status.type === 'err' ? 'Tải lại' : 'Làm mới'}</span>
+          </button>
 
           <button
             type="button"

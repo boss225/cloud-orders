@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cloud-order-v6';
+const CACHE_NAME = 'cloud-order-v7';
 const ASSETS_TO_CACHE = [
   '/manifest.json',
   '/logo.png',
@@ -136,7 +136,8 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = event.notification?.data?.url || '/admin/invoice';
+  const notifData = event.notification?.data || {};
+  const targetUrl = notifData.url || '/admin/invoice';
   const fullTarget = new URL(targetUrl, self.location.origin).href;
 
   event.waitUntil(
@@ -146,8 +147,12 @@ self.addEventListener('notificationclick', (event) => {
         for (const client of clients) {
           if (client.url.startsWith(self.location.origin) && 'focus' in client) {
             if ('navigate' in client && client.url !== fullTarget) {
-              return client.navigate(fullTarget).then((c) => c?.focus());
+              return client.navigate(fullTarget).then((c) => {
+                c?.postMessage({ type: 'BANK_PUSH_FOCUS', payload: notifData });
+                return c?.focus();
+              });
             }
+            client.postMessage({ type: 'BANK_PUSH_FOCUS', payload: notifData });
             return client.focus();
           }
         }

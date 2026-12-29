@@ -98,8 +98,20 @@ export function getOrderCodeRegex(): RegExp {
   return new RegExp(src, 'i');
 }
 
+const CLOUD_ORDER_CODE_REGEX = /(?:^|[^A-Z0-9])(KOVQRCO[A-Z0-9]{6,18})(?=$|[^A-Z0-9])/i;
+
+function extractOrderCode(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const qrMatch = CLOUD_ORDER_CODE_REGEX.exec(text);
+  if (qrMatch?.[1]) {
+    return qrMatch[1].toUpperCase();
+  }
+  const configuredMatch = getOrderCodeRegex().exec(text);
+  return configuredMatch ? configuredMatch[0].replace(/[\s-]/g, '').toUpperCase() : null;
+}
+
 export function parseBankNotification(rawInput: string, bankHint?: string | null): ParsedBankNotification {
-  const raw = (rawInput || '').replace(/\r\n?/g, '\n').trim();
+  const raw = (rawInput || '').normalize('NFC').replace(/\r\n?/g, '\n').trim();
 
   const markerMatch = CONTENT_MARKER.exec(raw);
   const header = markerMatch ? raw.slice(0, markerMatch.index) : raw;
@@ -128,7 +140,7 @@ export function parseBankNotification(rawInput: string, bankHint?: string | null
   const accountMatch = /(?:\bTK|T[àa]i\s*kho[ảa]n)\s*[:：]?\s*(?:[A-Za-z]{2,10}\s+)?([\dxX*]{4,})/i.exec(header);
   const dateMatch = /(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})(?:\s+(?:l[úu]c\s+)?(\d{1,2}:\d{2}(?::\d{2})?))?/.exec(header);
 
-  const orderMatch = getOrderCodeRegex().exec(content || raw);
+  const orderCode = extractOrderCode(content) || extractOrderCode(raw);
 
   return {
     bank: detectBank(raw, bankHint),
@@ -138,7 +150,7 @@ export function parseBankNotification(rawInput: string, bankHint?: string | null
     account: accountMatch ? accountMatch[1] : null,
     transactedAt: dateMatch ? [dateMatch[1], dateMatch[2]].filter(Boolean).join(' ') : null,
     content,
-    orderCode: orderMatch ? orderMatch[0].replace(/[\s-]/g, '').toUpperCase() : null,
+    orderCode,
     raw,
   };
 }

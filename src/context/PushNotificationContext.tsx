@@ -13,6 +13,13 @@ import { BankEvent, isCloudOrderQrPaymentEvent } from '@/lib/bankNotification';
 import { subscribeNewBankEvents } from '@/lib/firestoreSync';
 import { PushNotificationPayload } from '@/types';
 
+export const BANK_SYNC_EVENT = 'cloud-order:bank-sync';
+
+export interface BankSyncEventDetail {
+  source: 'push' | 'focus';
+  payload?: PushNotificationPayload;
+}
+
 export interface BankPaymentToastItem {
   id: string;
   title: string;
@@ -235,12 +242,26 @@ export function PushNotificationProvider({ children }: { children: React.ReactNo
     };
   }, [isAdmin, user?.phone]);
 
-  // Lắng nghe push message từ Service Worker khi app đang mở (chỉ dành cho Admin)
+  // Lắng nghe push message từ Service Worker khi app đang mở hoặc được bấm mở từ thông báo (chỉ dành cho Admin)
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator) || isAuthLoading || !isLoggedIn || !isAdmin) return;
     const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'BANK_PUSH_FOCUS') {
+        const payload = (event.data.payload || {}) as PushNotificationPayload;
+        window.dispatchEvent(
+          new CustomEvent<BankSyncEventDetail>(BANK_SYNC_EVENT, {
+            detail: { source: 'focus', payload },
+          }),
+        );
+        return;
+      }
       if (event.data?.type !== 'BANK_PUSH_RECEIVED') return;
       const payload = (event.data.payload || {}) as PushNotificationPayload;
+      window.dispatchEvent(
+        new CustomEvent<BankSyncEventDetail>(BANK_SYNC_EVENT, {
+          detail: { source: 'push', payload },
+        }),
+      );
       const key = payload.eventId || payload.tag || `push-${Date.now()}`;
       pushToast({
         id: key,

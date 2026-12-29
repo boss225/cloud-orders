@@ -204,7 +204,7 @@ export function calculateOrderTotal(
     }, 0)
   );
   const shipping = Math.max(0, Math.round(order.shippingAmount || 0));
-  const discount = Math.max(0, Math.round(order.discountAmount || 0));
+  const discount = Math.min(subtotal, Math.max(0, Math.round(order.discountAmount || 0)));
   const total = Math.max(0, subtotal + shipping - discount);
   return { subtotal, shipping, discount, total };
 }

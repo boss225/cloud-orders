@@ -2,8 +2,6 @@ import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   Firestore,
 } from 'firebase/firestore';
 
@@ -57,22 +55,13 @@ export function getFirebaseInstance(): { app: FirebaseApp | null; db: Firestore 
 
     if (typeof window !== 'undefined') {
       try {
-        // Bật cache IndexedDB đa tab để tải tức thì & giảm lượt đọc Firestore,
-        // kèm auto long-polling tránh treo trên Safari/PWA hoặc mạng di động.
+        // Tự động fallback sang long-polling để tránh treo WebChannel trên Safari/PWA hoặc mạng di động.
+        // Không dùng persistentMultipleTabManager vì dễ kẹt lease đa tab trên iOS/Safari khiến onSnapshot trả cache cũ.
         db = initializeFirestore(app, {
           experimentalAutoDetectLongPolling: true,
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
-          }),
         });
       } catch {
-        try {
-          db = initializeFirestore(app, {
-            experimentalAutoDetectLongPolling: true,
-          });
-        } catch {
-          db = getFirestore(app);
-        }
+        db = getFirestore(app);
       }
     } else {
       db = getFirestore(app);

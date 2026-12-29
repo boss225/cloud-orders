@@ -5,7 +5,10 @@ import {
   deleteDoc,
   onSnapshot,
   getDocs,
+  getDocFromServer,
+  getDocsFromServer,
   getCountFromServer,
+  runTransaction,
   query,
   orderBy,
   where,
@@ -14,7 +17,7 @@ import {
   QueryConstraint,
 } from 'firebase/firestore';
 import { getFirebaseInstance } from './firebase';
-import { DailySheet, Dish, OrderRow, StoredPushSubscription } from '@/types';
+import { DailySheet, Dish, MenuSession, OrderRow, StoredPushSubscription } from '@/types';
 import { getOrderPaymentCode } from '@/lib/payment';
 import { BankEvent } from './bankNotification';
 import {
@@ -27,6 +30,11 @@ import {
 } from './ledgerSync';
 
 export type BankEventsRangeFilter = 'today' | 'yesterday' | '7d';
+
+export interface SnapshotMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+}
 
 export const BANK_EVENTS_FILTER_LIMITS: Record<BankEventsRangeFilter, number> = {
   today: 100,
@@ -201,7 +209,7 @@ export async function pushDailySheetToFirestore(
 // Lắng nghe realtime sheet 1 ngày. Trả về null nếu ngày đó chưa có dữ liệu
 export function subscribeDailySheet(
   dateStr: string,
-  onData: (sheet: DailySheet | null) => void,
+  onData: (sheet: DailySheet | null, meta?: SnapshotMeta) => void,
   onError?: (err: Error) => void
 ): () => void {
   const { db } = getFirebaseInstance();
@@ -211,7 +219,11 @@ export function subscribeDailySheet(
   }
   return onSnapshot(
     doc(db, 'daily_sheets', dateStr),
-    (snap) => onData(snap.exists() ? normalizeSheet(snap.data(), dateStr) : null),
+    (snap) =>
+      onData(snap.exists() ? normalizeSheet(snap.data(), dateStr) : null, {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+      }),
     (err) => {
       console.warn(`[Firebase] Lỗi đọc sheet ${dateStr}:`, err);
       onError?.(err);
@@ -219,9 +231,17 @@ export function subscribeDailySheet(
   );
 }
 
+// Đọc trực tiếp sheet 1 ngày từ server Firestore (bỏ qua cache cục bộ)
+export async function fetchDailySheetFromServer(dateStr: string): Promise<DailySheet | null> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+  const snap = await getDocFromServer(doc(db, 'daily_sheets', dateStr));
+  return snap.exists() ? normalizeSheet(snap.data(), dateStr) : null;
+}
+
 // Lắng nghe realtime toàn bộ các ngày (dùng để liệt kê các ngày có đơn)
 export function subscribeAllSheets(
-  onData: (sheets: DailySheet[]) => void,
+  onData: (sheets: DailySheet[], meta?: SnapshotMeta) => void,
   onError?: (err: Error) => void
 ): () => void {
   const { db } = getFirebaseInstance();
@@ -236,7 +256,10 @@ export function subscribeAllSheets(
       knownSalesDates = new Set(
         sheets.filter((s) => s.orders && s.orders.length > 0).map((s) => s.date)
       );
-      onData(sheets);
+      onData(sheets, {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+      });
     },
     (err) => {
       console.warn('[Firebase] Lỗi đọc danh sách ngày:', err);
@@ -382,16 +405,7 @@ export interface SubscribeBankEventsOptions {
   maxCount: number;
 }
 
-export function subscribeBankEvents(
-  onData: (events: BankEvent[]) => void,
-  onError: ((err: Error) => void) | undefined,
-  options: SubscribeBankEventsOptions
-): () => void {
-  const { db } = getFirebaseInstance();
-  if (!db) {
-    onError?.(new Error('Firebase chưa được cấu hình'));
-    return () => {};
-  }
+function buildBankEventsQueryConstraints(options: SubscribeBankEventsOptions): QueryConstraint[] {
   const safeLimit = Math.max(1, Math.min(options.maxCount, MAX_BANK_EVENTS));
   const constraints: QueryConstraint[] = [];
   if (options.fromIso) {
@@ -401,13 +415,44 @@ export function subscribeBankEvents(
     constraints.push(where('receivedAt', '<', options.toIso));
   }
   constraints.push(orderBy('receivedAt', 'desc'), limit(safeLimit));
+  return constraints;
+}
 
-  const q = query(collection(db, BANK_EVENTS_COLLECTION), ...constraints);
+export async function fetchBankEventsFromServer(
+  options: SubscribeBankEventsOptions
+): Promise<BankEvent[]> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+  const q = query(
+    collection(db, BANK_EVENTS_COLLECTION),
+    ...buildBankEventsQueryConstraints(options)
+  );
+  const snap = await getDocsFromServer(q);
+  return snap.docs.map((d) => ({ ...(d.data() as BankEvent), id: d.id }));
+}
+
+export function subscribeBankEvents(
+  onData: (events: BankEvent[], meta?: SnapshotMeta) => void,
+  onError: ((err: Error) => void) | undefined,
+  options: SubscribeBankEventsOptions
+): () => void {
+  const { db } = getFirebaseInstance();
+  if (!db) {
+    onError?.(new Error('Firebase chưa được cấu hình'));
+    return () => {};
+  }
+  const q = query(
+    collection(db, BANK_EVENTS_COLLECTION),
+    ...buildBankEventsQueryConstraints(options)
+  );
   return onSnapshot(
     q,
     (snap) => {
       const list = snap.docs.map((d) => ({ ...(d.data() as BankEvent), id: d.id }));
-      onData(list);
+      onData(list, {
+        fromCache: snap.metadata.fromCache,
+        hasPendingWrites: snap.metadata.hasPendingWrites,
+      });
     },
     (err) => {
       console.warn('[Firebase] Lỗi đọc biến động số dư:', err);
@@ -444,6 +489,7 @@ export interface SettleOrderResult {
     roomOrAddress: string;
     expectedAmount: number;
     date: string;
+    session?: MenuSession;
   };
 }
 
@@ -466,56 +512,92 @@ export async function settleOrderFromBankEvent(
       Number(dish.price) || 0,
     ])
   );
+
+  let matchedSheetRef: (typeof sheets.docs)[number]['ref'] | null = null;
+  let matchedDate: string | null = null;
+  let matchedOrderId: string | null = null;
+
   for (const sheetDoc of sheets.docs) {
     const sheet = normalizeSheet(sheetDoc.data(), sheetDoc.id);
     const order = sheet.orders.find((candidate) => getOrderPaymentCode(candidate.id) === paymentCode);
-    if (!order) continue;
-    const subtotal = Math.round(
-      Object.entries(order.items || {}).reduce(
-        (sum, [dishId, qty]) => {
+    if (order) {
+      matchedSheetRef = sheetDoc.ref;
+      matchedDate = sheetDoc.id;
+      matchedOrderId = order.id;
+      break;
+    }
+  }
+
+  if (matchedSheetRef && matchedDate && matchedOrderId) {
+    // Dùng transaction để tránh 2 webhook liên tiếp hoặc admin sửa đơn khác ghi đè mất trạng thái Đã CK
+    const txOutcome = await runTransaction(db, async (tx) => {
+      const freshSnap = await tx.get(matchedSheetRef!);
+      if (!freshSnap.exists()) {
+        return { result: { settled: false, reason: 'order_not_found' } as SettleOrderResult, updatedSheet: null };
+      }
+
+      const freshSheet = normalizeSheet(freshSnap.data(), matchedDate!);
+      const order = freshSheet.orders.find((candidate) => candidate.id === matchedOrderId);
+      if (!order) {
+        return { result: { settled: false, reason: 'order_not_found' } as SettleOrderResult, updatedSheet: null };
+      }
+
+      const subtotal = Math.round(
+        Object.entries(order.items || {}).reduce((sum, [dishId, qty]) => {
           const snapshotPrice = order.unitPrices?.[dishId];
           const unitPrice =
             typeof snapshotPrice === 'number' && Number.isFinite(snapshotPrice)
               ? snapshotPrice
               : dishPrices.get(dishId) || 0;
           return sum + (Number(qty) || 0) * unitPrice;
-        },
-        0
-      )
-    );
-    const expectedAmount = Math.max(0, subtotal - Math.max(0, Math.round(order.discountAmount || 0)) + Math.max(0, Math.round(order.shippingAmount || 0)));
-    const orderMeta = {
-      id: order.id,
-      customerName: order.customerName || '',
-      roomOrAddress: order.roomOrAddress || '',
-      expectedAmount,
-      date: sheet.date,
-    };
+        }, 0)
+      );
+      const effectiveDiscount = Math.min(subtotal, Math.max(0, Math.round(order.discountAmount || 0)));
+      const shipping = Math.max(0, Math.round(order.shippingAmount || 0));
+      const expectedAmount = Math.max(0, subtotal - effectiveDiscount + shipping);
+      const orderMeta = {
+        id: order.id,
+        customerName: order.customerName || '',
+        roomOrAddress: order.roomOrAddress || '',
+        expectedAmount,
+        date: freshSheet.date,
+        session: order.session || ('morning' as MenuSession),
+      };
 
-    if (order.isPaid) return { settled: false, reason: 'already_paid', order: orderMeta };
-    if (expectedAmount !== amount) return { settled: false, reason: 'amount_mismatch', order: orderMeta };
+      if (order.isPaid) {
+        return { result: { settled: false, reason: 'already_paid', order: orderMeta } as SettleOrderResult, updatedSheet: null };
+      }
+      if (expectedAmount !== amount) {
+        return { result: { settled: false, reason: 'amount_mismatch', order: orderMeta } as SettleOrderResult, updatedSheet: null };
+      }
 
-    const now = new Date().toISOString();
-    const orders = sheet.orders.map((candidate: OrderRow) =>
-      candidate.id === order.id
-        ? {
-            ...candidate,
-            isPaid: true,
-            status: 'paid' as const,
-            paymentMethod: 'bank_transfer' as const,
-            paidAt: now,
-            paymentEventId: eventId,
-            updatedAt: now,
-          }
-        : candidate
-    );
-    const updatedSheet: DailySheet = { ...sheet, orders, updatedAt: now };
-    await setDoc(sheetDoc.ref, clean(updatedSheet));
-    await syncDailyLedgerFromSheet(updatedSheet, dishesList)
-      .then(() => syncMonthlyLedger(getMonthFromDate(updatedSheet.date)))
-      .catch((err) => console.warn('[Ledger] Đồng bộ sổ cái sau bank webhook lỗi:', err));
-    return { settled: true, order: orderMeta };
+      const now = new Date().toISOString();
+      const orders = freshSheet.orders.map((candidate: OrderRow) =>
+        candidate.id === order.id
+          ? {
+              ...candidate,
+              isPaid: true,
+              status: 'paid' as const,
+              paymentMethod: 'bank_transfer' as const,
+              paidAt: now,
+              paymentEventId: eventId,
+              updatedAt: now,
+            }
+          : candidate
+      );
+      const updatedSheet: DailySheet = { ...freshSheet, orders, updatedAt: now };
+      tx.set(matchedSheetRef!, clean(updatedSheet));
+      return { result: { settled: true, order: orderMeta } as SettleOrderResult, updatedSheet };
+    });
+
+    if (txOutcome.result.settled && txOutcome.updatedSheet) {
+      await syncDailyLedgerFromSheet(txOutcome.updatedSheet, dishesList)
+        .then(() => syncMonthlyLedger(getMonthFromDate(txOutcome.updatedSheet!.date)))
+        .catch((err) => console.warn('[Ledger] Đồng bộ sổ cái sau bank webhook lỗi:', err));
+    }
+    return txOutcome.result;
   }
+
   // Fallback: nếu đơn đã quá 60 ngày và được chuyển sang archived_debts, vẫn tự chốt chuyển khoản
   return settleArchivedDebtFromBankEvent(paymentCode, amount);
 }

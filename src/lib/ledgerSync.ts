@@ -25,6 +25,7 @@ import {
   Dish,
   ExpenseCategoryItem,
   ExpenseRecord,
+  MenuSession,
   MonthlyLedger,
   PaymentMethod,
 } from '@/types';
@@ -1041,6 +1042,7 @@ export async function settleArchivedDebtFromBankEvent(
     roomOrAddress: string;
     expectedAmount: number;
     date: string;
+    session?: MenuSession;
   };
 }> {
   const { db } = getFirebaseInstance();
@@ -1058,6 +1060,7 @@ export async function settleArchivedDebtFromBankEvent(
       roomOrAddress: debt.roomOrAddress || '',
       expectedAmount: debt.totalAmount,
       date: debt.date,
+      session: debt.session || ('morning' as MenuSession),
     };
     if (debt.isPaid) return { settled: false, reason: 'already_paid', order: orderMeta };
     if (debt.totalAmount !== amount) {

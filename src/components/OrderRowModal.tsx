@@ -71,6 +71,7 @@ export default function OrderRowModal({
     undefined,
   );
   const [paidAt, setPaidAt] = useState<string | undefined>(undefined);
+  const [didTogglePayment, setDidTogglePayment] = useState(false);
   const [draftOrderId, setDraftOrderId] = useState<string>("");
   const [draftCreatedAt, setDraftCreatedAt] = useState<string>("");
   const [isApartmentPickerOpen, setIsApartmentPickerOpen] = useState(false);
@@ -100,6 +101,7 @@ export default function OrderRowModal({
       setIsPaid(!!editingRow.isPaid);
       setPaymentMethod(editingRow.paymentMethod);
       setPaidAt(editingRow.paidAt);
+      setDidTogglePayment(false);
     } else {
       setSession(selectedSession);
       setRoomOrAddress("");
@@ -113,6 +115,7 @@ export default function OrderRowModal({
       setIsPaid(false);
       setPaymentMethod(undefined);
       setPaidAt(undefined);
+      setDidTogglePayment(false);
       setDraftOrderId(createDraftOrderId());
       setDraftCreatedAt(new Date().toISOString());
     }
@@ -152,7 +155,7 @@ export default function OrderRowModal({
       dishesMap,
     );
     const effectiveDiscount = Math.min(base.subtotal, base.discount);
-    const effectiveShipping = Math.min(base.subtotal, base.shipping);
+    const effectiveShipping = base.shipping;
     return {
       subtotal: base.subtotal,
       discount: effectiveDiscount,
@@ -268,6 +271,7 @@ export default function OrderRowModal({
 
   const handleToggleDraftCashPayment = () => {
     if (!isAdmin) return;
+    setDidTogglePayment(true);
     if (isPaid) {
       setIsPaid(false);
       setPaymentMethod(undefined);
@@ -308,10 +312,14 @@ export default function OrderRowModal({
       isDelivered,
       discountAmount: orderTotals.discount,
       shippingAmount: orderTotals.shipping,
-      isPaid,
-      paymentMethod: isPaid ? paymentMethod || "cash" : undefined,
-      paidAt: isPaid ? paidAt || new Date().toISOString() : undefined,
-      ...(isPaid ? {} : { paymentEventId: undefined }),
+      ...(!editingRow || didTogglePayment
+        ? {
+            isPaid,
+            paymentMethod: isPaid ? paymentMethod || "cash" : undefined,
+            paidAt: isPaid ? paidAt || new Date().toISOString() : undefined,
+            ...(isPaid ? {} : { paymentEventId: undefined }),
+          }
+        : {}),
     };
 
     if (editingRow) {

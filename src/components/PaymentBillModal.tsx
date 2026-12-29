@@ -81,13 +81,13 @@ export default function PaymentBillModal({
     subtotal,
     Math.max(0, Math.round(order?.discountAmount || 0)),
   );
-  const shipping = Math.min(
-    subtotal,
-    Math.max(0, Math.round(Number(shippingDraft.replace(/[^0-9]/g, "")) || 0)),
+  const shipping = Math.max(
+    0,
+    Math.round(Number(shippingDraft.replace(/[^0-9]/g, "")) || 0),
   );
-  const initialShipping = Math.min(
-    subtotal,
-    Math.max(0, Math.round(order?.shippingAmount || 0)),
+  const initialShipping = Math.max(
+    0,
+    Math.round(order?.shippingAmount || 0),
   );
 
   useEffect(() => {
@@ -105,6 +105,9 @@ export default function PaymentBillModal({
       timers.push(
         window.setTimeout(() => {
           setDebouncedDiscount(discount);
+          if (isAdmin && discount !== (order.discountAmount || 0)) {
+            onUpdateDiscount(order.id, discount);
+          }
         }, 450)
       );
     }
@@ -112,16 +115,28 @@ export default function PaymentBillModal({
       timers.push(
         window.setTimeout(() => {
           setDebouncedShipping(shipping);
+          if (isAdmin && shipping !== (order.shippingAmount || 0)) {
+            onUpdateShipping(order.id, shipping);
+          }
         }, 450)
       );
     }
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
     };
-  }, [order, discount, debouncedDiscount, shipping, debouncedShipping]);
+  }, [
+    order,
+    isAdmin,
+    discount,
+    debouncedDiscount,
+    shipping,
+    debouncedShipping,
+    onUpdateDiscount,
+    onUpdateShipping,
+  ]);
 
   const qrDiscount = Math.min(subtotal, debouncedDiscount);
-  const qrShipping = Math.min(subtotal, debouncedShipping);
+  const qrShipping = debouncedShipping;
   const qrPayable = subtotal - qrDiscount + qrShipping;
   const qrUrl = order
     ? `${getVietQrUrl(qrPayable, order.id)}${qrRetryKey > 0 ? `&r=${qrRetryKey}` : ""}`
@@ -161,17 +176,19 @@ export default function PaymentBillModal({
     };
   }, [qrUrl, order?.isPaid]);
 
+  const handleCloseRef = useRef<() => void>(onClose);
+
   useEffect(() => {
     if (!order) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onClose();
+        handleCloseRef.current();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [order, onClose]);
+  }, [order]);
 
   if (!order) return null;
 
@@ -203,20 +220,28 @@ export default function PaymentBillModal({
   };
   const commitShipping = () => {
     if (!isAdmin) return;
-    const normalized = Math.min(
-      subtotal,
-      Math.max(
-        0,
-        Math.round(Number(shippingDraft.replace(/[^0-9]/g, "")) || 0),
-      ),
+    const normalized = Math.max(
+      0,
+      Math.round(Number(shippingDraft.replace(/[^0-9]/g, "")) || 0),
     );
     setShippingDraft(String(normalized));
     setDebouncedShipping(normalized);
     if (normalized !== (order.shippingAmount || 0))
       onUpdateShipping(order.id, normalized);
   };
+  const flushDraftAdjustments = () => {
+    if (!isAdmin || order.isPaid) return;
+    commitDiscount();
+    commitShipping();
+  };
+  const handleClose = () => {
+    flushDraftAdjustments();
+    onClose();
+  };
+  handleCloseRef.current = handleClose;
   const createBillBlob = async (): Promise<Blob | null> => {
     if (!billRef.current) return null;
+    flushDraftAdjustments();
     setIsExporting(true);
     try {
       if (!order.isPaid && !qrLoadError && qrPromiseRef.current) {
@@ -381,7 +406,7 @@ export default function PaymentBillModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="rounded-xl p-2 text-slate-500 hover:bg-slate-100"
             aria-label="Đóng hóa đơn"
           >
