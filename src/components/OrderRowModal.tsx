@@ -72,6 +72,7 @@ export default function OrderRowModal({
   );
   const [paidAt, setPaidAt] = useState<string | undefined>(undefined);
   const [didTogglePayment, setDidTogglePayment] = useState(false);
+  const [didToggleDelivered, setDidToggleDelivered] = useState(false);
   const [draftOrderId, setDraftOrderId] = useState<string>("");
   const [draftCreatedAt, setDraftCreatedAt] = useState<string>("");
   const [isApartmentPickerOpen, setIsApartmentPickerOpen] = useState(false);
@@ -102,6 +103,7 @@ export default function OrderRowModal({
       setPaymentMethod(editingRow.paymentMethod);
       setPaidAt(editingRow.paidAt);
       setDidTogglePayment(false);
+      setDidToggleDelivered(false);
     } else {
       setSession(selectedSession);
       setRoomOrAddress("");
@@ -116,6 +118,7 @@ export default function OrderRowModal({
       setPaymentMethod(undefined);
       setPaidAt(undefined);
       setDidTogglePayment(false);
+      setDidToggleDelivered(false);
       setDraftOrderId(createDraftOrderId());
       setDraftCreatedAt(new Date().toISOString());
     }
@@ -296,11 +299,12 @@ export default function OrderRowModal({
       return;
     }
 
-    const nextStatus: OrderRow["status"] = isPaid
-      ? "paid"
-      : isDelivered
-        ? "delivered"
-        : "pending";
+    const initialEditingDiscount = editingRow
+      ? Math.max(0, Math.round(editingRow.discountAmount || 0))
+      : 0;
+    const initialEditingShipping = editingRow
+      ? Math.max(0, Math.round(editingRow.shippingAmount || 0))
+      : 0;
 
     const payload: Partial<OrderRow> = {
       session,
@@ -308,10 +312,25 @@ export default function OrderRowModal({
       customerName: customerName.trim(),
       extraNote: extraNote.trim(),
       items: normalizedItems,
-      status: nextStatus,
-      isDelivered,
-      discountAmount: orderTotals.discount,
-      shippingAmount: orderTotals.shipping,
+      // Chỉ gửi isDelivered/hasCheckmark khi tạo mới hoặc người dùng chủ động đổi trong modal
+      // để tránh ghi đè tích "Đã giao" từ thiết bị giao hàng trong lúc đang mở form sửa
+      ...(!editingRow || didToggleDelivered
+        ? {
+            isDelivered,
+            hasCheckmark: isDelivered,
+          }
+        : {}),
+      ...(!editingRow
+        ? {
+            status: isPaid ? "paid" : isDelivered ? "delivered" : "pending",
+          }
+        : {}),
+      ...(!editingRow || orderTotals.discount !== initialEditingDiscount
+        ? { discountAmount: orderTotals.discount }
+        : {}),
+      ...(!editingRow || orderTotals.shipping !== initialEditingShipping
+        ? { shippingAmount: orderTotals.shipping }
+        : {}),
       ...(!editingRow || didTogglePayment
         ? {
             isPaid,
@@ -670,7 +689,10 @@ export default function OrderRowModal({
                   <input
                     type="checkbox"
                     checked={isDelivered}
-                    onChange={(e) => setIsDelivered(e.target.checked)}
+                    onChange={(e) => {
+                      setDidToggleDelivered(true);
+                      setIsDelivered(e.target.checked);
+                    }}
                     className="w-4 h-4 sm:w-5 sm:h-5 text-orange-600 rounded-lg border-slate-300 focus:ring-orange-500 shrink-0"
                   />
                   <span className="text-fluid-sm font-bold text-slate-800 truncate">

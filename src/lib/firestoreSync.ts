@@ -119,6 +119,7 @@ function clean<T>(data: T): T {
 
 function normalizeSheet(raw: any, date: string): DailySheet {
   const dishIds: string[] = raw?.dishIds || [];
+  const rawRevision = raw?.revision;
   return {
     date,
     dishIds,
@@ -126,6 +127,9 @@ function normalizeSheet(raw: any, date: string): DailySheet {
     afternoonDishIds: raw?.afternoonDishIds ?? dishIds,
     orders: (raw?.orders || []).map((o: any) => ({ ...o, session: o.session || 'morning' })),
     notes: raw?.notes,
+    ...(typeof rawRevision === 'number' && Number.isFinite(rawRevision)
+      ? { revision: rawRevision }
+      : {}),
     updatedAt: raw?.updatedAt || new Date().toISOString(),
   };
 }
@@ -164,46 +168,120 @@ export function subscribeDishes(
 }
 
 // ===== Sheet theo ngày =====
+export type DailySheetMutator = (current: DailySheet) => DailySheet | null;
+
+export interface MutateDailySheetResult {
+  changed: boolean;
+  deleted: boolean;
+  sheet: DailySheet;
+}
+
+function createBlankSheet(date: string): DailySheet {
+  return {
+    date,
+    dishIds: [],
+    morningDishIds: [],
+    afternoonDishIds: [],
+    orders: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Cập nhật nguyên tử (atomic) một phần của `daily_sheets/{dateStr}` bằng Firestore Transaction.
+ * Luôn đọc bản mới nhất từ server trước khi áp dụng thay đổi -> không bao giờ ghi đè mất
+ * tích "Đã giao", đơn mới tạo từ thiết bị khác, hoặc trạng thái "Đã CK" từ bank webhook.
+ */
+export async function mutateDailySheetInFirestore(
+  dateStr: string,
+  mutator: DailySheetMutator,
+  dishes?: Dish[]
+): Promise<MutateDailySheetResult> {
+  const { db } = getFirebaseInstance();
+  if (!db) throw new Error('Firebase chưa được cấu hình');
+
+  const docRef = doc(db, 'daily_sheets', dateStr);
+
+  const txOutcome = await runTransaction(
+    db,
+    async (tx) => {
+      const snap = await tx.get(docRef);
+      const baseSheet: DailySheet = snap.exists()
+        ? normalizeSheet(snap.data(), dateStr)
+        : createBlankSheet(dateStr);
+
+      const nextSheet = mutator(baseSheet);
+      if (!nextSheet) {
+        return { changed: false, deleted: !snap.exists(), sheet: baseSheet };
+      }
+
+      const now = new Date().toISOString();
+      const nextRevision =
+        (typeof baseSheet.revision === 'number' && Number.isFinite(baseSheet.revision)
+          ? baseSheet.revision
+          : 0) + 1;
+
+      const normalizedNext: DailySheet = {
+        ...nextSheet,
+        date: dateStr,
+        dishIds: nextSheet.dishIds || nextSheet.morningDishIds || [],
+        morningDishIds: nextSheet.morningDishIds ?? nextSheet.dishIds ?? [],
+        afternoonDishIds: nextSheet.afternoonDishIds ?? nextSheet.dishIds ?? [],
+        orders: nextSheet.orders || [],
+        revision: nextRevision,
+        updatedAt: now,
+      };
+
+      const hasMenu =
+        (normalizedNext.morningDishIds?.length ?? 0) > 0 ||
+        (normalizedNext.afternoonDishIds?.length ?? 0) > 0;
+      const hasOrders = normalizedNext.orders.length > 0;
+
+      // Không có đơn và không chọn món nào thì xóa document
+      if (!hasOrders && !hasMenu) {
+        if (snap.exists()) {
+          tx.delete(docRef);
+        }
+        return { changed: true, deleted: true, sheet: normalizedNext };
+      }
+
+      tx.set(docRef, clean(normalizedNext));
+      return { changed: true, deleted: false, sheet: normalizedNext };
+    },
+    { maxAttempts: 8 }
+  );
+
+  if (txOutcome.changed) {
+    // Debounced + coalesced sync sổ cái ngày (0 lượt đọc Firestore, gộp các lần bấm +1 liên tiếp)
+    scheduleDailyLedgerSyncFromSheet(txOutcome.sheet, dishes);
+
+    if (txOutcome.deleted) {
+      knownSalesDates?.delete(dateStr);
+      unmarkDateCleanedInSession(dateStr);
+    } else if (txOutcome.sheet.orders.length > 0) {
+      if (shouldRunCleanupForDate(dateStr)) {
+        markDateCleanedInSession(dateStr);
+        try {
+          await cleanupOldSalesDays(dishes);
+        } catch (err) {
+          unmarkDateCleanedInSession(dateStr);
+          console.warn(`[Firebase] Lỗi dọn dẹp ${MAX_ACTIVE_SALES_DAYS} ngày bán:`, err);
+        }
+      }
+      knownSalesDates?.add(dateStr);
+    } else {
+      knownSalesDates?.delete(dateStr);
+    }
+  }
+
+  return txOutcome;
+}
+
 export async function pushDailySheetToFirestore(
   sheet: DailySheet,
   dishes?: Dish[]
 ): Promise<void> {
-  const { db } = getFirebaseInstance();
-  if (!db) throw new Error('Firebase chưa được cấu hình');
-
-  const docRef = doc(db, 'daily_sheets', sheet.date);
-  const hasMenu =
-    (sheet.morningDishIds?.length ?? 0) > 0 || (sheet.afternoonDishIds?.length ?? 0) > 0;
-
-  // Không có đơn và không chọn món nào thì không lưu
-  if ((!sheet.orders || sheet.orders.length === 0) && !hasMenu) {
-    await deleteDoc(docRef);
-    knownSalesDates?.delete(sheet.date);
-    unmarkDateCleanedInSession(sheet.date);
-    scheduleDailyLedgerSyncFromSheet(sheet, dishes);
-    return;
-  }
-
-  const savedSheet: DailySheet = { ...sheet, updatedAt: new Date().toISOString() };
-  await setDoc(docRef, clean(savedSheet));
-
-  // Debounced + coalesced sync sổ cái ngày (0 lượt đọc Firestore, gộp các lần bấm +1 liên tiếp)
-  scheduleDailyLedgerSyncFromSheet(savedSheet, dishes);
-
-  if (sheet.orders && sheet.orders.length > 0) {
-    if (shouldRunCleanupForDate(sheet.date)) {
-      markDateCleanedInSession(sheet.date);
-      try {
-        await cleanupOldSalesDays(dishes);
-      } catch (err) {
-        unmarkDateCleanedInSession(sheet.date);
-        console.warn(`[Firebase] Lỗi dọn dẹp ${MAX_ACTIVE_SALES_DAYS} ngày bán:`, err);
-      }
-    }
-    knownSalesDates?.add(sheet.date);
-  } else {
-    knownSalesDates?.delete(sheet.date);
-  }
+  await mutateDailySheetInFirestore(sheet.date, () => sheet, dishes);
 }
 
 // Lắng nghe realtime sheet 1 ngày. Trả về null nếu ngày đó chưa có dữ liệu
@@ -572,6 +650,10 @@ export async function settleOrderFromBankEvent(
       }
 
       const now = new Date().toISOString();
+      const nextRevision =
+        (typeof freshSheet.revision === 'number' && Number.isFinite(freshSheet.revision)
+          ? freshSheet.revision
+          : 0) + 1;
       const orders = freshSheet.orders.map((candidate: OrderRow) =>
         candidate.id === order.id
           ? {
@@ -585,10 +667,15 @@ export async function settleOrderFromBankEvent(
             }
           : candidate
       );
-      const updatedSheet: DailySheet = { ...freshSheet, orders, updatedAt: now };
+      const updatedSheet: DailySheet = {
+        ...freshSheet,
+        orders,
+        revision: nextRevision,
+        updatedAt: now,
+      };
       tx.set(matchedSheetRef!, clean(updatedSheet));
       return { result: { settled: true, order: orderMeta } as SettleOrderResult, updatedSheet };
-    });
+    }, { maxAttempts: 8 });
 
     if (txOutcome.result.settled && txOutcome.updatedSheet) {
       await syncDailyLedgerFromSheet(txOutcome.updatedSheet, dishesList)

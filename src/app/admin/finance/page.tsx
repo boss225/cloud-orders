@@ -1023,26 +1023,27 @@ export default function FinancePage() {
 
         {/* Custom Month / Date Range Picker Drawer */}
         {isCustomPickerOpen && (
-          <div className="p-3.5 rounded-2xl bg-white border border-blue-200 shadow-lg space-y-3 overflow-hidden animate-fadeIn">
-            <div className="flex items-center justify-between">
-              <span className="text-fluid-xs font-black text-slate-800">
+          <div className="p-2.5 sm:p-3 rounded-xl bg-white border border-blue-200/90 shadow-md space-y-2 overflow-hidden animate-fadeIn">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-slate-800">
                 Chọn kỳ tùy chỉnh
               </span>
               <button
                 type="button"
                 onClick={() => setIsCustomPickerOpen(false)}
-                className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                aria-label="Đóng chọn kỳ tùy chỉnh"
+                className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 min-w-0">
-                <label className="block text-fluid-2xs font-bold text-slate-600">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              <div className="p-2 rounded-lg bg-slate-50/90 border border-slate-200/80 space-y-1.5 min-w-0">
+                <label className="block text-[11px] font-bold text-slate-500 leading-none">
                   Theo tháng cụ thể
                 </label>
-                <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <input
                     type="month"
                     value={period.customMonth}
@@ -1054,7 +1055,7 @@ export default function FinancePage() {
                         customMonth: e.target.value,
                       }))
                     }
-                    className="finance-input min-h-[40px] min-w-0 w-full flex-1 px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-xs font-bold outline-none focus:border-blue-500"
+                    className="finance-date-input h-8 min-w-0 w-full flex-1 px-2 rounded-lg bg-white border border-slate-200/90 text-xs font-bold text-slate-800 tabular-nums outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
                   />
                   <button
                     type="button"
@@ -1062,22 +1063,19 @@ export default function FinancePage() {
                       setPeriod((prev) => ({ ...prev, preset: 'custom_month' }));
                       setIsCustomPickerOpen(false);
                     }}
-                    className="min-h-[40px] px-4 py-1.5 rounded-xl bg-blue-600 active:scale-95 text-white text-fluid-xs font-bold shrink-0 touch-manipulation"
+                    className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-95 text-white text-xs font-bold shrink-0 touch-manipulation transition"
                   >
                     Xem
                   </button>
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 min-w-0">
-                <label className="block text-fluid-2xs font-bold text-slate-600">
+              <div className="p-2 rounded-lg bg-slate-50/90 border border-slate-200/80 space-y-1.5 min-w-0">
+                <label className="block text-[11px] font-bold text-slate-500 leading-none">
                   Theo khoảng ngày
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-1.5">
-                  <div className="flex items-center gap-2 sm:block min-w-0">
-                    <span className="sm:hidden text-[11px] font-bold text-slate-500 w-14 shrink-0">
-                      Từ ngày
-                    </span>
+                <div className="flex flex-col lg:flex-row lg:items-center gap-1.5 min-w-0">
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 flex-1 min-w-0">
                     <input
                       type="date"
                       aria-label="Từ ngày"
@@ -1090,18 +1088,13 @@ export default function FinancePage() {
                           customFrom: e.target.value,
                         }))
                       }
-                      className="finance-input min-h-[40px] min-w-0 w-full flex-1 px-2.5 sm:px-2 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-xs sm:text-fluid-2xs font-bold outline-none focus:border-blue-500"
+                      className="finance-date-input h-8 min-w-0 w-full px-1.5 sm:px-2 rounded-lg bg-white border border-slate-200/90 text-[11px] sm:text-xs font-bold text-slate-800 tabular-nums outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
                     />
-                  </div>
-                  <span
-                    className="hidden sm:inline text-slate-400 font-bold text-center"
-                    aria-hidden="true"
-                  >
-                    →
-                  </span>
-                  <div className="flex items-center gap-2 sm:block min-w-0">
-                    <span className="sm:hidden text-[11px] font-bold text-slate-500 w-14 shrink-0">
-                      Đến ngày
+                    <span
+                      className="text-slate-400 text-xs font-bold text-center select-none"
+                      aria-hidden="true"
+                    >
+                      →
                     </span>
                     <input
                       type="date"
@@ -1115,20 +1108,20 @@ export default function FinancePage() {
                           customTo: e.target.value,
                         }))
                       }
-                      className="finance-input min-h-[40px] min-w-0 w-full flex-1 px-2.5 sm:px-2 py-1.5 rounded-xl bg-white border border-slate-300 text-fluid-xs sm:text-fluid-2xs font-bold outline-none focus:border-blue-500"
+                      className="finance-date-input h-8 min-w-0 w-full px-1.5 sm:px-2 rounded-lg bg-white border border-slate-200/90 text-[11px] sm:text-xs font-bold text-slate-800 tabular-nums outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
                     />
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPeriod((prev) => ({ ...prev, preset: 'custom_range' }));
+                      setIsCustomPickerOpen(false);
+                    }}
+                    className="h-8 w-full lg:w-auto px-3 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-bold shrink-0 touch-manipulation transition"
+                  >
+                    Áp dụng
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPeriod((prev) => ({ ...prev, preset: 'custom_range' }));
-                    setIsCustomPickerOpen(false);
-                  }}
-                  className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-blue-600 active:scale-[0.99] text-white text-fluid-xs font-bold touch-manipulation"
-                >
-                  Áp dụng khoảng ngày
-                </button>
               </div>
             </div>
           </div>
@@ -1373,15 +1366,19 @@ export default function FinancePage() {
             billTarget.date,
             orderId,
             activeBillOrder.isPaid ? null : 'cash'
-          );
+          ).catch(() => alert('Không thể cập nhật trạng thái thanh toán. Vui lòng thử lại.'));
         }}
         onUpdateDiscount={(orderId, discountAmount) => {
           if (!billTarget) return;
-          updateOrderInSheet(billTarget.date, orderId, { discountAmount });
+          updateOrderInSheet(billTarget.date, orderId, { discountAmount }).catch(() =>
+            alert('Không lưu được giảm giá. Vui lòng kiểm tra mạng và thử lại.')
+          );
         }}
         onUpdateShipping={(orderId, shippingAmount) => {
           if (!billTarget) return;
-          updateOrderInSheet(billTarget.date, orderId, { shippingAmount });
+          updateOrderInSheet(billTarget.date, orderId, { shippingAmount }).catch(() =>
+            alert('Không lưu được phí ship. Vui lòng kiểm tra mạng và thử lại.')
+          );
         }}
       />
 

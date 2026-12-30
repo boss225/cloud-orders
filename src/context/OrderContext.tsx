@@ -4,7 +4,8 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { DailySheet, Dish, OrderRow, MenuSession, PaymentMethod } from '@/types';
 import {
   MAX_ACTIVE_SALES_DAYS,
-  pushDailySheetToFirestore,
+  DailySheetMutator,
+  mutateDailySheetInFirestore,
   pushDishesToFirestore,
   subscribeDishes,
   subscribeDailySheet,
@@ -33,6 +34,11 @@ export interface ActiveSalesDayInfo {
   afternoonOrderCount?: number;
   totalRevenue: number;
   updatedAt: string;
+}
+
+interface PendingSheetOp {
+  id: number;
+  apply: DailySheetMutator;
 }
 
 interface OrderContextType {
@@ -80,6 +86,108 @@ interface OrderContextType {
   refreshSalesDays: () => Promise<void>;
 }
 
+const RECENT_COMMIT_GRACE_MS = 4000;
+
+function createEmptySheet(date: string): DailySheet {
+  return {
+    date,
+    dishIds: [],
+    morningDishIds: [],
+    afternoonDishIds: [],
+    orders: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function stripSampleOrders(sheet: DailySheet): DailySheet {
+  return {
+    ...sheet,
+    orders: (sheet.orders || []).filter((o) => !isSampleOrderId(o.id)),
+  };
+}
+
+// Snapshot bị coi là "cũ" chỉ khi revision nhỏ hơn VÀ updatedAt không mới hơn.
+// (Khi document bị xóa rồi tạo lại, hoặc thiết bị chạy bản cũ ghi đè làm mất field revision,
+// revision sẽ reset về 1 -> nếu chỉ so revision thì UI sẽ bỏ qua mãi mãi dữ liệu mới.)
+function isStaleSnapshot(existing: DailySheet | null | undefined, incoming: DailySheet): boolean {
+  if (!existing) return false;
+  if (typeof existing.revision !== 'number' || typeof incoming.revision !== 'number') return false;
+  if (incoming.revision >= existing.revision) return false;
+  const incomingAt = Date.parse(incoming.updatedAt || '') || 0;
+  const existingAt = Date.parse(existing.updatedAt || '') || 0;
+  return incomingAt <= existingAt;
+}
+
+function resolveOrderStatus(
+  isPaid?: boolean,
+  isDelivered?: boolean,
+  fallback?: OrderRow['status']
+): OrderRow['status'] {
+  if (isPaid) return 'paid';
+  if (isDelivered) return 'delivered';
+  if (fallback === 'preparing' || fallback === 'ready') return fallback;
+  return 'pending';
+}
+
+function buildUpdateOrderMutator(
+  rowId: string,
+  updates: Partial<OrderRow>,
+  dishMap: Map<string, Dish>,
+  now: string
+): DailySheetMutator {
+  return (sheet) => {
+    let found = false;
+    const newOrders = (sheet.orders || []).map((row) => {
+      if (row.id !== rowId) return row;
+      found = true;
+
+      const effectiveIsPaid = updates.isPaid !== undefined ? updates.isPaid : row.isPaid;
+      const effectiveIsDelivered =
+        updates.isDelivered !== undefined ? updates.isDelivered : row.isDelivered;
+      const nextStatus = resolveOrderStatus(
+        effectiveIsPaid,
+        effectiveIsDelivered,
+        updates.status ?? row.status
+      );
+      const nextHasCheckmark =
+        updates.hasCheckmark !== undefined
+          ? updates.hasCheckmark
+          : updates.isDelivered !== undefined
+            ? updates.isDelivered
+            : row.hasCheckmark;
+
+      if (updates.items) {
+        const cleanItems = normalizeOrderItems(updates.items);
+        const unitPrices = buildOrderUnitPrices(
+          cleanItems,
+          dishMap,
+          updates.unitPrices ?? row.unitPrices
+        );
+        return {
+          ...row,
+          ...updates,
+          status: nextStatus,
+          hasCheckmark: nextHasCheckmark,
+          items: cleanItems,
+          unitPrices,
+          updatedAt: now,
+        };
+      }
+
+      return {
+        ...row,
+        ...updates,
+        status: nextStatus,
+        hasCheckmark: nextHasCheckmark,
+        updatedAt: now,
+      };
+    });
+
+    if (!found) return null;
+    return { ...sheet, orders: newOrders };
+  };
+}
+
 const OrderContext = createContext<OrderContextType | undefined>(undefined);
 
 export function OrderProvider({ children }: { children: React.ReactNode }) {
@@ -107,15 +215,6 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   const { isLoggedIn, isAdmin, isAuthLoading } = useAuth();
   const canAccessAdminData = isLoggedIn && isAdmin;
 
-  const emptySheet = (date: string): DailySheet => ({
-    date,
-    dishIds: [],
-    morningDishIds: [],
-    afternoonDishIds: [],
-    orders: [],
-    updatedAt: new Date().toISOString(),
-  });
-
   const [dishes, setDishes] = useState<Dish[]>([]);
   const [dailySheet, setDailySheet] = useState<DailySheet | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -132,23 +231,20 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   const selectedDateRef = useRef<string>(selectedDate);
   const hiddenAtRef = useRef<number | null>(null);
   const lastServerSheetFetchRef = useRef<number>(0);
+
+  // Nguồn sự thật tách biệt: bản server + danh sách thay đổi optimistic đang chờ transaction commit
+  const serverSheetsByDateRef = useRef<Map<string, DailySheet>>(new Map());
+  const pendingOpsByDateRef = useRef<Map<string, PendingSheetOp[]>>(new Map());
   const latestSheetsByDateRef = useRef<Map<string, DailySheet>>(new Map());
+  const recentlyCommittedAtRef = useRef<Map<string, number>>(new Map());
   const sheetWriteQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const nextOpIdRef = useRef<number>(1);
 
-  useEffect(() => {
-    selectedDateRef.current = selectedDate;
-  }, [selectedDate]);
-
-  useEffect(() => {
-    const map = new Map<string, DailySheet>();
-    for (const s of allDailySheets) {
-      map.set(s.date, s);
-    }
-    if (dailySheet) {
-      map.set(dailySheet.date, dailySheet);
-    }
-    latestSheetsByDateRef.current = map;
-  }, [allDailySheets, dailySheet]);
+  const dishesRef = useRef<Dish[]>(dishes);
+  dishesRef.current = dishes;
+  const dailySheetRef = useRef<DailySheet | null>(dailySheet);
+  dailySheetRef.current = dailySheet;
+  selectedDateRef.current = selectedDate;
 
   useEffect(() => {
     loadErrorRef.current = loadError;
@@ -188,6 +284,164 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     setIsFirebaseConfigured(getFirebaseInstance().isConfigured);
   }, []);
 
+  // Chiếu trạng thái hiển thị của 1 ngày = bản server mới nhất + các pending optimistic ops đang chạy
+  const projectSheetForDate = useCallback(
+    (dateStr: string): { exists: boolean; sheet: DailySheet } => {
+      const serverSheet = serverSheetsByDateRef.current.get(dateStr) || null;
+      const ops = pendingOpsByDateRef.current.get(dateStr);
+
+      if (!ops || ops.length === 0) {
+        if (!serverSheet) {
+          return { exists: false, sheet: createEmptySheet(dateStr) };
+        }
+        return { exists: true, sheet: serverSheet };
+      }
+
+      let current: DailySheet = serverSheet ?? createEmptySheet(dateStr);
+      let mutated = Boolean(serverSheet);
+      for (const op of ops) {
+        const next = op.apply(current);
+        if (next) {
+          current = {
+            ...next,
+            date: dateStr,
+            dishIds: next.dishIds || next.morningDishIds || [],
+            morningDishIds: next.morningDishIds ?? next.dishIds ?? [],
+            afternoonDishIds: next.afternoonDishIds ?? next.dishIds ?? [],
+            orders: next.orders || [],
+          };
+          mutated = true;
+        }
+      }
+
+      const hasMenu =
+        (current.morningDishIds?.length ?? 0) > 0 ||
+        (current.afternoonDishIds?.length ?? 0) > 0;
+      const hasOrders = current.orders.length > 0;
+
+      return {
+        exists: mutated && (hasMenu || hasOrders),
+        sheet: current,
+      };
+    },
+    []
+  );
+
+  const syncProjectedDateToState = useCallback(
+    (dateStr: string, opts?: { updateSelectedEvenIfMissing?: boolean }) => {
+      const { exists, sheet } = projectSheetForDate(dateStr);
+
+      if (exists) {
+        latestSheetsByDateRef.current.set(dateStr, sheet);
+      } else {
+        latestSheetsByDateRef.current.delete(dateStr);
+      }
+
+      setAllDailySheets((prev) => {
+        const idx = prev.findIndex((s) => s.date === dateStr);
+        if (exists) {
+          if (idx === -1) return [...prev, sheet];
+          if (prev[idx] === sheet) return prev;
+          return prev.map((s) => (s.date === dateStr ? sheet : s));
+        }
+        if (idx === -1) return prev;
+        return prev.filter((s) => s.date !== dateStr);
+      });
+
+      if (dateStr === selectedDateRef.current && (exists || opts?.updateSelectedEvenIfMissing)) {
+        setDailySheet(sheet);
+      }
+    },
+    [projectSheetForDate]
+  );
+
+  const applyIncomingServerSheet = useCallback(
+    (
+      dateStr: string,
+      remote: DailySheet | null,
+      meta?: { fromCache?: boolean; authoritative?: boolean }
+    ) => {
+      const fromCache = Boolean(meta?.fromCache);
+      const existingServer = serverSheetsByDateRef.current.get(dateStr) || null;
+
+      if (remote) {
+        const cleaned = stripSampleOrders(remote);
+        // Không để snapshot cache cũ ghi đè lên dữ liệu đã xác nhận từ server
+        if (fromCache && existingServer) {
+          return;
+        }
+        // Không để snapshot đến trễ kéo lùi UI sau khi transaction đã commit
+        // (bỏ qua kiểm tra khi đọc trực tiếp từ server - đó luôn là bản mới nhất)
+        if (!meta?.authoritative && isStaleSnapshot(existingServer, cleaned)) {
+          return;
+        }
+        serverSheetsByDateRef.current.set(dateStr, cleaned);
+        syncProjectedDateToState(dateStr, { updateSelectedEvenIfMissing: true });
+      } else if (!fromCache) {
+        const recentCommitAt = recentlyCommittedAtRef.current.get(dateStr);
+        if (recentCommitAt && Date.now() - recentCommitAt < RECENT_COMMIT_GRACE_MS) {
+          return;
+        }
+        serverSheetsByDateRef.current.delete(dateStr);
+        syncProjectedDateToState(dateStr, { updateSelectedEvenIfMissing: true });
+      }
+    },
+    [syncProjectedDateToState]
+  );
+
+  const applyIncomingAllServerSheets = useCallback(
+    (sheets: DailySheet[], meta?: { fromCache?: boolean }) => {
+      const fromCache = Boolean(meta?.fromCache);
+      const incomingDates = new Set<string>();
+      const nowMs = Date.now();
+
+      for (const raw of sheets) {
+        const cleaned = stripSampleOrders(raw);
+        incomingDates.add(cleaned.date);
+        const existing = serverSheetsByDateRef.current.get(cleaned.date);
+        if (fromCache && existing) continue;
+        if (isStaleSnapshot(existing, cleaned)) continue;
+        serverSheetsByDateRef.current.set(cleaned.date, cleaned);
+      }
+
+      if (!fromCache) {
+        for (const existingDate of Array.from(serverSheetsByDateRef.current.keys())) {
+          if (incomingDates.has(existingDate)) continue;
+          const recentCommitAt = recentlyCommittedAtRef.current.get(existingDate);
+          if (recentCommitAt && nowMs - recentCommitAt < RECENT_COMMIT_GRACE_MS) {
+            continue;
+          }
+          serverSheetsByDateRef.current.delete(existingDate);
+        }
+      }
+
+      const allDates = new Set<string>([
+        ...Array.from(serverSheetsByDateRef.current.keys()),
+        ...Array.from(pendingOpsByDateRef.current.keys()),
+      ]);
+
+      const nextAll: DailySheet[] = [];
+      const nextLatest = new Map<string, DailySheet>();
+      for (const dateStr of Array.from(allDates)) {
+        const { exists, sheet } = projectSheetForDate(dateStr);
+        if (exists) {
+          nextAll.push(sheet);
+          nextLatest.set(dateStr, sheet);
+        }
+      }
+
+      latestSheetsByDateRef.current = nextLatest;
+      setAllDailySheets(nextAll);
+
+      const currentSelected = selectedDateRef.current;
+      if (hasLoadedSheetRef.current || incomingDates.has(currentSelected)) {
+        const { sheet } = projectSheetForDate(currentSelected);
+        setDailySheet(sheet);
+      }
+    },
+    [projectSheetForDate]
+  );
+
   const refreshSheetFromServer = useCallback(
     async (dateStr?: string, opts?: { force?: boolean }) => {
       if (!canAccessAdminData) return;
@@ -199,25 +453,14 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       lastServerSheetFetchRef.current = nowMs;
       try {
         const remote = await fetchDailySheetFromServer(targetDate);
-        const cleanedSheet: DailySheet = remote
-          ? {
-              ...remote,
-              orders: remote.orders.filter((o) => !isSampleOrderId(o.id)),
-            }
-          : emptySheet(targetDate);
-
         if (remote) {
-          latestSheetsByDateRef.current.set(targetDate, cleanedSheet);
-          setAllDailySheets((prev) => {
-            const exists = prev.some((s) => s.date === targetDate);
-            return exists
-              ? prev.map((s) => (s.date === targetDate ? cleanedSheet : s))
-              : [...prev, cleanedSheet];
-          });
+          applyIncomingServerSheet(targetDate, remote, { fromCache: false, authoritative: true });
+        } else {
+          recentlyCommittedAtRef.current.delete(targetDate);
+          applyIncomingServerSheet(targetDate, null, { fromCache: false });
         }
         if (targetDate === selectedDateRef.current) {
           hasLoadedSheetRef.current = true;
-          setDailySheet(cleanedSheet);
           setLoadError(null);
           setIsLoading(false);
         }
@@ -225,7 +468,85 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         console.warn(`[OrderContext] Đồng bộ lại sheet ${targetDate} từ server thất bại:`, err);
       }
     },
-    [canAccessAdminData],
+    [canAccessAdminData, applyIncomingServerSheet],
+  );
+
+  // Ghi nguyên tử theo từng ngày: tuần tự trên cùng thiết bị + Firestore Transaction chống ghi đè chéo giữa nhiều thiết bị & bank webhook
+  const enqueueSheetMutation = useCallback(
+    async (
+      dateStr: string,
+      mutator: DailySheetMutator,
+      options?: {
+        optimistic?: boolean;
+        alertOnError?: boolean;
+        rethrow?: boolean;
+      }
+    ): Promise<DailySheet | null> => {
+      const useOptimistic = options?.optimistic !== false;
+      const alertOnError = options?.alertOnError !== false;
+      const rethrow = Boolean(options?.rethrow);
+
+      const opId = nextOpIdRef.current++;
+      if (useOptimistic) {
+        const existingOps = pendingOpsByDateRef.current.get(dateStr) || [];
+        pendingOpsByDateRef.current.set(dateStr, [...existingOps, { id: opId, apply: mutator }]);
+        syncProjectedDateToState(dateStr, { updateSelectedEvenIfMissing: true });
+      }
+
+      const removePendingOp = () => {
+        if (!useOptimistic) return;
+        const currentOps = pendingOpsByDateRef.current.get(dateStr) || [];
+        const remaining = currentOps.filter((op) => op.id !== opId);
+        if (remaining.length > 0) {
+          pendingOpsByDateRef.current.set(dateStr, remaining);
+        } else {
+          pendingOpsByDateRef.current.delete(dateStr);
+        }
+      };
+
+      const prevTask = sheetWriteQueueRef.current.get(dateStr) || Promise.resolve();
+      let committedSheet: DailySheet | null = null;
+
+      const runTask = prevTask
+        .catch(() => {})
+        .then(async () => {
+          try {
+            const outcome = await mutateDailySheetInFirestore(dateStr, mutator, dishesRef.current);
+            committedSheet = stripSampleOrders(outcome.sheet);
+
+            removePendingOp();
+
+            if (outcome.deleted) {
+              recentlyCommittedAtRef.current.delete(dateStr);
+              serverSheetsByDateRef.current.delete(dateStr);
+            } else {
+              if (outcome.changed) {
+                recentlyCommittedAtRef.current.set(dateStr, Date.now());
+              }
+              serverSheetsByDateRef.current.set(dateStr, committedSheet);
+            }
+            syncProjectedDateToState(dateStr, { updateSelectedEvenIfMissing: true });
+          } catch (err) {
+            console.error(`[Firebase] Lưu sheet ${dateStr} thất bại:`, err);
+            removePendingOp();
+            syncProjectedDateToState(dateStr, { updateSelectedEvenIfMissing: true });
+            void refreshSheetFromServer(dateStr, { force: true });
+            if (alertOnError) {
+              alert(
+                'Không lưu được dữ liệu lên Firebase (mạng yếu hoặc mất kết nối). Dữ liệu đã được đồng bộ lại từ máy chủ, vui lòng kiểm tra và thử lại.'
+              );
+            }
+            if (rethrow) {
+              throw err;
+            }
+          }
+        });
+
+      sheetWriteQueueRef.current.set(dateStr, runTask);
+      await runTask;
+      return committedSheet;
+    },
+    [syncProjectedDateToState, refreshSheetFromServer]
   );
 
   // Tự động đồng bộ ngay khi có Push Notification, khi mở lại app từ nền (PWA/Safari), hoặc khi mạng khôi phục
@@ -309,6 +630,11 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       clearScheduledRetry();
       retryCountRef.current = 0;
       hasLoadedDishesRef.current = false;
+      serverSheetsByDateRef.current.clear();
+      pendingOpsByDateRef.current.clear();
+      latestSheetsByDateRef.current.clear();
+      recentlyCommittedAtRef.current.clear();
+      sheetWriteQueueRef.current.clear();
       setDishes([]);
       setAllDailySheets([]);
       setLoadError(null);
@@ -338,8 +664,8 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     );
 
     const unsubDays = subscribeAllSheets(
-      (sheets) => {
-        setAllDailySheets(sheets);
+      (sheets, meta) => {
+        applyIncomingAllServerSheets(sheets, meta);
       },
       (err) => {
         console.warn('[OrderContext] Lỗi lắng nghe danh sách ngày:', err);
@@ -351,7 +677,14 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       unsubDishes();
       unsubDays();
     };
-  }, [isAuthLoading, canAccessAdminData, syncVersion, clearScheduledRetry, scheduleAutoRetry]);
+  }, [
+    isAuthLoading,
+    canAccessAdminData,
+    syncVersion,
+    clearScheduledRetry,
+    scheduleAutoRetry,
+    applyIncomingAllServerSheets,
+  ]);
 
   // 2. Sheet của ngày đang chọn: CHỜ kiểm tra tài khoản xong và CHỈ tải từ Firebase khi đã đăng nhập Admin
   useEffect(() => {
@@ -370,8 +703,17 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
 
     let active = true;
     let receivedServerSnapshot = false;
-    hasLoadedSheetRef.current = false;
-    setIsLoading(true);
+    const alreadyShowingSelected = dailySheetRef.current?.date === selectedDate;
+    const hasPrefetchedSelected = serverSheetsByDateRef.current.has(selectedDate);
+
+    if (hasPrefetchedSelected && !alreadyShowingSelected) {
+      syncProjectedDateToState(selectedDate, { updateSelectedEvenIfMissing: true });
+      hasLoadedSheetRef.current = true;
+      setIsLoading(false);
+    } else if (!alreadyShowingSelected) {
+      hasLoadedSheetRef.current = false;
+      setIsLoading(true);
+    }
     setLoadError(null);
 
     const unsubscribe = subscribeDailySheet(
@@ -386,14 +728,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
           clearScheduledRetry();
           setLoadError(null);
         }
-        if (remote) {
-          setDailySheet({
-            ...remote,
-            orders: remote.orders.filter((o) => !isSampleOrderId(o.id)),
-          });
-        } else if (!fromCache) {
-          setDailySheet(emptySheet(selectedDate));
-        }
+        applyIncomingServerSheet(selectedDate, remote, { fromCache });
         if (!fromCache || remote) {
           setIsLoading(false);
         }
@@ -486,281 +821,296 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     return selectedSession === 'afternoon' ? afternoonOrders : morningOrders;
   }, [selectedSession, morningOrders, afternoonOrders]);
 
-  // Lưu sheet: Ghi thẳng lên Firebase (hiển thị ngay, realtime đồng bộ lại)
-  const persistSheet = useCallback(async (newSheet: DailySheet) => {
-    const normalizedSheet: DailySheet = {
-      ...newSheet,
-      dishIds: newSheet.dishIds || newSheet.morningDishIds || [],
-      morningDishIds: newSheet.morningDishIds ?? newSheet.dishIds ?? [],
-      afternoonDishIds: newSheet.afternoonDishIds ?? newSheet.dishIds ?? [],
-      orders: newSheet.orders || [],
-      updatedAt: new Date().toISOString(),
-    };
+  // Thêm dòng đơn hàng mới (chỉ append đúng đơn mới trong Firestore Transaction -> không bao giờ ghi đè tích giao/CK của thiết bị khác)
+  const addOrderRow = useCallback(
+    (data: Partial<OrderRow>): OrderRow | null => {
+      const targetDate = selectedDateRef.current;
+      const currentSheet = latestSheetsByDateRef.current.get(targetDate) || dailySheetRef.current;
+      if (!currentSheet) return null;
 
-    setDailySheet(normalizedSheet);
-    try {
-      await pushDailySheetToFirestore(normalizedSheet, dishes);
-    } catch (err) {
-      console.error('[Firebase] Lưu sheet thất bại:', err);
-      alert('Không lưu được dữ liệu lên Firebase. Vui lòng kiểm tra kết nối mạng.');
-    }
-  }, [dishes]);
+      const rowSession: MenuSession = data.session || selectedSession;
+      const sameSessionOrders = (currentSheet.orders || []).filter(
+        (o) => (o.session || 'morning') === rowSession
+      );
 
-  // Thêm dòng đơn hàng mới
-  const addOrderRow = (data: Partial<OrderRow>): OrderRow | null => {
-    if (!dailySheet) return null;
+      const hasExplicitStt = typeof data.stt === 'number' && data.stt > 0;
+      const optimisticStt = hasExplicitStt
+        ? data.stt!
+        : sameSessionOrders.length > 0
+          ? Math.max(...sameSessionOrders.map((o) => o.stt || 0)) + 1
+          : 1;
 
-    const rowSession: MenuSession = data.session || selectedSession;
-    const sameSessionOrders = (dailySheet.orders || []).filter(
-      o => (o.session || 'morning') === rowSession
-    );
+      const cleanItems = normalizeOrderItems(data.items);
+      const dishMap = new Map(dishesRef.current.map((d) => [d.id, d]));
+      const now = new Date().toISOString();
+      const isPaid = !!data.isPaid;
+      const isDelivered = !!data.isDelivered;
+      const discountAmount = Math.max(0, Math.round(data.discountAmount || 0));
+      const shippingAmount = Math.max(0, Math.round(data.shippingAmount || 0));
 
-    const newStt = sameSessionOrders.length > 0
-      ? Math.max(...sameSessionOrders.map(o => o.stt || 0)) + 1
-      : 1;
+      const newRow: OrderRow = {
+        id: data.id || `row-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        stt: optimisticStt,
+        session: rowSession,
+        customerName: data.customerName || '',
+        roomOrAddress: data.roomOrAddress || '',
+        phone: data.phone || '',
+        items: cleanItems,
+        unitPrices: buildOrderUnitPrices(cleanItems, dishMap, data.unitPrices),
+        extraNote: data.extraNote || '',
+        status: resolveOrderStatus(isPaid, isDelivered, data.status),
+        hasCheckmark: isDelivered,
+        isDelivered,
+        ...(discountAmount > 0 ? { discountAmount } : {}),
+        ...(shippingAmount > 0 ? { shippingAmount } : {}),
+        ...(isPaid
+          ? {
+              isPaid: true,
+              paymentMethod: data.paymentMethod || 'cash',
+              paidAt: data.paidAt || now,
+            }
+          : {}),
+        createdAt: data.createdAt || now,
+      };
 
-    const cleanItems = normalizeOrderItems(data.items);
-    const dishMap = new Map(dishes.map((d) => [d.id, d]));
-    const now = new Date().toISOString();
-    const isPaid = !!data.isPaid;
-    const discountAmount = Math.max(0, Math.round(data.discountAmount || 0));
-    const shippingAmount = Math.max(0, Math.round(data.shippingAmount || 0));
-    const newRow: OrderRow = {
-      id: data.id || `row-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      stt: data.stt || newStt,
-      session: rowSession,
-      customerName: data.customerName || '',
-      roomOrAddress: data.roomOrAddress || '',
-      phone: data.phone || '',
-      items: cleanItems,
-      unitPrices: buildOrderUnitPrices(cleanItems, dishMap, data.unitPrices),
-      extraNote: data.extraNote || '',
-      status: isPaid ? 'paid' : (data.status || 'pending'),
-      hasCheckmark: false,
-      isDelivered: !!data.isDelivered,
-      ...(discountAmount > 0 ? { discountAmount } : {}),
-      ...(shippingAmount > 0 ? { shippingAmount } : {}),
-      ...(isPaid
-        ? {
-            isPaid: true,
-            paymentMethod: data.paymentMethod || 'cash',
-            paidAt: data.paidAt || now,
-          }
-        : {}),
-      createdAt: data.createdAt || now,
-    };
-
-    const newOrders = [...dailySheet.orders, newRow];
-    persistSheet({
-      ...dailySheet,
-      orders: newOrders,
-    });
-
-    return newRow;
-  };
-
-  // Cập nhật dòng
-  const updateOrderRow = (rowId: string, updates: Partial<OrderRow>) => {
-    if (!dailySheet) return;
-    const dishMap = new Map(dishes.map((d) => [d.id, d]));
-    const newOrders = dailySheet.orders.map(row => {
-      if (row.id === rowId) {
-        const effectiveIsPaid = updates.isPaid !== undefined ? updates.isPaid : row.isPaid;
-        const nextStatus: OrderRow['status'] = effectiveIsPaid
-          ? 'paid'
-          : (updates.status ?? row.status);
-        if (updates.items) {
-          const cleanItems = normalizeOrderItems(updates.items);
-          const unitPrices = buildOrderUnitPrices(
-            cleanItems,
-            dishMap,
-            updates.unitPrices ?? row.unitPrices
-          );
-          return {
-            ...row,
-            ...updates,
-            status: nextStatus,
-            items: cleanItems,
-            unitPrices,
-            updatedAt: new Date().toISOString(),
-          };
+      void enqueueSheetMutation(targetDate, (sheet) => {
+        if ((sheet.orders || []).some((o) => o.id === newRow.id)) {
+          return null;
         }
-        return { ...row, ...updates, status: nextStatus, updatedAt: new Date().toISOString() };
-      }
-      return row;
-    });
-    persistSheet({ ...dailySheet, orders: newOrders });
-  };
+        const serverSameSession = (sheet.orders || []).filter(
+          (o) => (o.session || 'morning') === rowSession
+        );
+        const serverStt = hasExplicitStt
+          ? newRow.stt
+          : serverSameSession.length > 0
+            ? Math.max(...serverSameSession.map((o) => o.stt || 0)) + 1
+            : 1;
+        const rowToInsert: OrderRow = {
+          ...newRow,
+          stt: serverStt,
+        };
+        return {
+          ...sheet,
+          orders: [...(sheet.orders || []), rowToInsert],
+        };
+      });
 
-  // Xoá dòng
-  const deleteOrderRow = (rowId: string) => {
-    if (!dailySheet) return;
-    const newOrders = dailySheet.orders.filter(r => r.id !== rowId);
-    persistSheet({ ...dailySheet, orders: newOrders });
-  };
+      return newRow;
+    },
+    [selectedSession, enqueueSheetMutation]
+  );
+
+  // Cập nhật dòng (chỉ patch đúng dòng & trường thay đổi trên bản server mới nhất)
+  const updateOrderRow = useCallback(
+    (rowId: string, updates: Partial<OrderRow>) => {
+      const targetDate = selectedDateRef.current;
+      if (!dailySheetRef.current) return;
+      const dishMap = new Map(dishesRef.current.map((d) => [d.id, d]));
+      const now = new Date().toISOString();
+      void enqueueSheetMutation(targetDate, buildUpdateOrderMutator(rowId, updates, dishMap, now));
+    },
+    [enqueueSheetMutation]
+  );
+
+  // Xoá dòng (chỉ lọc bỏ đúng rowId trên bản server mới nhất)
+  const deleteOrderRow = useCallback(
+    (rowId: string) => {
+      const targetDate = selectedDateRef.current;
+      if (!dailySheetRef.current) return;
+      void enqueueSheetMutation(targetDate, (sheet) => {
+        const orders = sheet.orders || [];
+        const newOrders = orders.filter((r) => r.id !== rowId);
+        if (newOrders.length === orders.length) return null;
+        return { ...sheet, orders: newOrders };
+      });
+    },
+    [enqueueSheetMutation]
+  );
 
   // Thay đổi số lượng ô món ăn nhanh (+ / - hoặc nhập số thập phân)
-  const quickChangeCell = (rowId: string, dishId: string, qty: number) => {
-    if (!dailySheet) return;
-    const normalizedQty = roundQuantity(qty);
-    const dishMap = new Map(dishes.map((d) => [d.id, d]));
-    const newOrders = dailySheet.orders.map(row => {
-      if (row.id === rowId) {
-        const newItems = { ...row.items };
-        if (normalizedQty <= 0) {
-          delete newItems[dishId];
-        } else {
-          newItems[dishId] = normalizedQty;
-        }
-        const unitPrices = buildOrderUnitPrices(newItems, dishMap, row.unitPrices);
-        return { ...row, items: newItems, unitPrices, updatedAt: new Date().toISOString() };
-      }
-      return row;
-    });
-    persistSheet({ ...dailySheet, orders: newOrders });
-  };
+  const quickChangeCell = useCallback(
+    (rowId: string, dishId: string, qty: number) => {
+      const targetDate = selectedDateRef.current;
+      if (!dailySheetRef.current) return;
+      const normalizedQty = roundQuantity(qty);
+      const dishMap = new Map(dishesRef.current.map((d) => [d.id, d]));
+      const now = new Date().toISOString();
 
-  // Bật/tắt trạng thái đã giao cả dòng
-  const toggleRowDelivered = (rowId: string) => {
-    if (!dailySheet) return;
-    const newOrders = dailySheet.orders.map(row => {
-      if (row.id === rowId) {
-        const isDelivered = !row.isDelivered;
-        const newStatus: OrderRow['status'] = row.isPaid
-          ? 'paid'
-          : isDelivered
-            ? 'delivered'
-            : 'pending';
-        return {
-          ...row,
-          isDelivered,
-          status: newStatus,
-          hasCheckmark: isDelivered,
-        };
-      }
-      return row;
-    });
-    persistSheet({ ...dailySheet, orders: newOrders });
-  };
+      void enqueueSheetMutation(targetDate, (sheet) => {
+        let found = false;
+        const newOrders = (sheet.orders || []).map((row) => {
+          if (row.id !== rowId) return row;
+          found = true;
+          const newItems = { ...row.items };
+          if (normalizedQty <= 0) {
+            delete newItems[dishId];
+          } else {
+            newItems[dishId] = normalizedQty;
+          }
+          const unitPrices = buildOrderUnitPrices(newItems, dishMap, row.unitPrices);
+          return { ...row, items: newItems, unitPrices, updatedAt: now };
+        });
+        if (!found) return null;
+        return { ...sheet, orders: newOrders };
+      });
+    },
+    [enqueueSheetMutation]
+  );
+
+  // Bật/tắt trạng thái đã giao cả dòng (ghi rõ ý định true/false trong Transaction -> không bị mất tích khi máy khác thêm đơn)
+  const toggleRowDelivered = useCallback(
+    (rowId: string) => {
+      const targetDate = selectedDateRef.current;
+      const currentSheet = latestSheetsByDateRef.current.get(targetDate) || dailySheetRef.current;
+      if (!currentSheet) return;
+      const currentRow = (currentSheet.orders || []).find((r) => r.id === rowId);
+      if (!currentRow) return;
+
+      const nextDelivered = !currentRow.isDelivered;
+      const now = new Date().toISOString();
+
+      void enqueueSheetMutation(targetDate, (sheet) => {
+        let found = false;
+        const newOrders = (sheet.orders || []).map((row) => {
+          if (row.id !== rowId) return row;
+          found = true;
+          return {
+            ...row,
+            isDelivered: nextDelivered,
+            hasCheckmark: nextDelivered,
+            status: resolveOrderStatus(row.isPaid, nextDelivered, row.status),
+            updatedAt: now,
+          };
+        });
+        if (!found) return null;
+        return { ...sheet, orders: newOrders };
+      });
+    },
+    [enqueueSheetMutation]
+  );
 
   // Xác nhận tại quầy: bấm lần 1 đánh dấu đã thu tiền, bấm lần nữa để hoàn tác.
-  const confirmCashPayment = (rowId: string) => {
-    if (!dailySheet) return;
-    const now = new Date().toISOString();
-    const newOrders = dailySheet.orders.map((row) =>
-      row.id === rowId
-        ? row.isPaid
-          ? {
+  const confirmCashPayment = useCallback(
+    (rowId: string) => {
+      const targetDate = selectedDateRef.current;
+      const currentSheet = latestSheetsByDateRef.current.get(targetDate) || dailySheetRef.current;
+      if (!currentSheet) return;
+      const currentRow = (currentSheet.orders || []).find((r) => r.id === rowId);
+      if (!currentRow) return;
+
+      const nextIsPaid = !currentRow.isPaid;
+      const now = new Date().toISOString();
+
+      void enqueueSheetMutation(targetDate, (sheet) => {
+        let found = false;
+        let changed = false;
+        const newOrders = (sheet.orders || []).map((row) => {
+          if (row.id !== rowId) return row;
+          found = true;
+          if (!nextIsPaid) {
+            changed = true;
+            return {
               ...row,
               isPaid: false,
-              status: row.isDelivered ? ('delivered' as const) : ('pending' as const),
+              status: resolveOrderStatus(false, row.isDelivered),
               paymentMethod: undefined,
               paidAt: undefined,
               paymentEventId: undefined,
               updatedAt: now,
-            }
-          : {
-              ...row,
-              isPaid: true,
-              status: 'paid' as const,
-              paymentMethod: 'cash' as const,
-              paidAt: now,
-              paymentEventId: undefined,
-              updatedAt: now,
-            }
-        : row
-    );
-    persistSheet({ ...dailySheet, orders: newOrders });
-  };
-
-  // Cập nhật một đơn hàng ở bất kỳ ngày nào trong 60 ngày (tuần tự theo từng ngày + optimistic update chống mất click nhanh)
-  const updateOrderInSheet = useCallback(
-    async (dateStr: string, rowId: string, updates: Partial<OrderRow>) => {
-      const prevTask = sheetWriteQueueRef.current.get(dateStr) || Promise.resolve();
-      const nextTask = prevTask
-        .catch(() => {})
-        .then(async () => {
-          const targetSheet = latestSheetsByDateRef.current.get(dateStr);
-          if (!targetSheet) return;
-
-          const now = new Date().toISOString();
-          const dishMap = new Map(dishes.map((d) => [d.id, d]));
-          const newOrders = targetSheet.orders.map((row) => {
-            if (row.id !== rowId) return row;
-            if (updates.items) {
-              const cleanItems = normalizeOrderItems(updates.items);
-              return {
-                ...row,
-                ...updates,
-                items: cleanItems,
-                unitPrices: buildOrderUnitPrices(
-                  cleanItems,
-                  dishMap,
-                  updates.unitPrices ?? row.unitPrices
-                ),
-                updatedAt: now,
-              };
-            }
-            return { ...row, ...updates, updatedAt: now };
-          });
-
-          const updatedSheet: DailySheet = {
-            ...targetSheet,
-            dishIds: targetSheet.dishIds || targetSheet.morningDishIds || [],
-            morningDishIds: targetSheet.morningDishIds ?? targetSheet.dishIds ?? [],
-            afternoonDishIds: targetSheet.afternoonDishIds ?? targetSheet.dishIds ?? [],
-            orders: newOrders,
+            };
+          }
+          // Không ghi đè thành tiền mặt nếu webhook ngân hàng vừa xác nhận Đã CK trước đó
+          if (row.isPaid && row.paymentMethod === 'bank_transfer') {
+            return row;
+          }
+          changed = true;
+          return {
+            ...row,
+            isPaid: true,
+            status: 'paid' as const,
+            paymentMethod: 'cash' as const,
+            paidAt: now,
+            paymentEventId: undefined,
             updatedAt: now,
           };
-
-          // Cập nhật ref & state lạc quan (optimistic) ngay lập tức để bấm liên tiếp nhiều đơn không bị ghi đè nhau
-          latestSheetsByDateRef.current.set(dateStr, updatedSheet);
-          setAllDailySheets((prev) =>
-            prev.map((s) => (s.date === dateStr ? updatedSheet : s))
-          );
-          if (dailySheet && dailySheet.date === dateStr) {
-            setDailySheet(updatedSheet);
-          }
-
-          await pushDailySheetToFirestore(updatedSheet, dishes);
         });
-
-      sheetWriteQueueRef.current.set(dateStr, nextTask);
-      await nextTask;
+        if (!found || !changed) return null;
+        return { ...sheet, orders: newOrders };
+      });
     },
-    [dailySheet, dishes]
+    [enqueueSheetMutation]
+  );
+
+  // Cập nhật một đơn hàng ở bất kỳ ngày nào trong 60 ngày (atomic Transaction theo ngày + optimistic update)
+  const updateOrderInSheet = useCallback(
+    async (dateStr: string, rowId: string, updates: Partial<OrderRow>) => {
+      const dishMap = new Map(dishesRef.current.map((d) => [d.id, d]));
+      const now = new Date().toISOString();
+      await enqueueSheetMutation(
+        dateStr,
+        buildUpdateOrderMutator(rowId, updates, dishMap, now),
+        { alertOnError: false, rethrow: true }
+      );
+    },
+    [enqueueSheetMutation]
   );
 
   // Đánh dấu đã trả (tiền mặt / chuyển khoản) hoặc hoàn tác cho bất kỳ đơn hàng nào trong 60 ngày
   const setOrderPaymentStatus = useCallback(
     async (dateStr: string, rowId: string, paymentMethod: PaymentMethod | null) => {
-      const targetSheet = latestSheetsByDateRef.current.get(dateStr);
-      const targetRow = targetSheet?.orders.find((o) => o.id === rowId);
-      if (!targetRow) return;
-
+      const currentSheet = latestSheetsByDateRef.current.get(dateStr);
+      const wasAlreadyPaid = Boolean(currentSheet?.orders.find((o) => o.id === rowId)?.isPaid);
       const now = new Date().toISOString();
-      if (paymentMethod === null) {
-        await updateOrderInSheet(dateStr, rowId, {
-          isPaid: false,
-          status: targetRow.isDelivered ? 'delivered' : 'pending',
-          paymentMethod: undefined,
-          paidAt: undefined,
-          paymentEventId: undefined,
-        });
-      } else {
-        await updateOrderInSheet(dateStr, rowId, {
-          isPaid: true,
-          status: 'paid',
-          paymentMethod,
-          paidAt: now,
-          paymentEventId: undefined,
-        });
-      }
+
+      await enqueueSheetMutation(
+        dateStr,
+        (sheet) => {
+          let found = false;
+          let changed = false;
+          const newOrders = (sheet.orders || []).map((row) => {
+            if (row.id !== rowId) return row;
+            found = true;
+            if (paymentMethod === null) {
+              changed = true;
+              return {
+                ...row,
+                isPaid: false,
+                status: resolveOrderStatus(false, row.isDelivered),
+                paymentMethod: undefined,
+                paidAt: undefined,
+                paymentEventId: undefined,
+                updatedAt: now,
+              };
+            }
+            if (
+              paymentMethod === 'cash' &&
+              !wasAlreadyPaid &&
+              row.isPaid &&
+              row.paymentMethod === 'bank_transfer'
+            ) {
+              return row;
+            }
+            changed = true;
+            return {
+              ...row,
+              isPaid: true,
+              status: 'paid' as const,
+              paymentMethod,
+              paidAt: now,
+              paymentEventId: undefined,
+              updatedAt: now,
+            };
+          });
+          if (!found || !changed) return null;
+          return { ...sheet, orders: newOrders };
+        },
+        { alertOnError: false, rethrow: true }
+      );
     },
-    [updateOrderInSheet]
+    [enqueueSheetMutation]
   );
 
-  // Đánh dấu đã trả (tiền mặt / chuyển khoản) hoặc hoàn tác hàng loạt theo từng ngày (gom 1 lượt ghi Firestore/ngày)
+  // Đánh dấu đã trả (tiền mặt / chuyển khoản) hoặc hoàn tác hàng loạt theo từng ngày (gom 1 Transaction/ngày)
   const setMultipleOrdersPaymentStatus = useCallback(
     async (
       targets: Array<{ date: string; rowId: string }>,
@@ -775,250 +1125,298 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         byDate.set(item.date, set);
       }
 
-      const tasks: Promise<void>[] = [];
-      for (const [dateStr, rowIds] of Array.from(byDate.entries())) {
-        const prevTask = sheetWriteQueueRef.current.get(dateStr) || Promise.resolve();
-        const nextTask = prevTask
-          .catch(() => {})
-          .then(async () => {
-            const targetSheet = latestSheetsByDateRef.current.get(dateStr);
-            if (!targetSheet) return;
+      const now = new Date().toISOString();
+      const tasks: Promise<DailySheet | null>[] = [];
 
-            const now = new Date().toISOString();
-            let changed = false;
-            const newOrders = targetSheet.orders.map((row) => {
-              if (!rowIds.has(row.id)) return row;
-              changed = true;
-              if (paymentMethod === null) {
+      for (const [dateStr, rowIds] of Array.from(byDate.entries())) {
+        const currentSheet = latestSheetsByDateRef.current.get(dateStr);
+        const alreadyPaidIds = new Set(
+          (currentSheet?.orders || [])
+            .filter((o) => rowIds.has(o.id) && o.isPaid)
+            .map((o) => o.id)
+        );
+
+        tasks.push(
+          enqueueSheetMutation(
+            dateStr,
+            (sheet) => {
+              let changed = false;
+              const newOrders = (sheet.orders || []).map((row) => {
+                if (!rowIds.has(row.id)) return row;
+                if (paymentMethod === null) {
+                  changed = true;
+                  return {
+                    ...row,
+                    isPaid: false,
+                    status: resolveOrderStatus(false, row.isDelivered),
+                    paymentMethod: undefined,
+                    paidAt: undefined,
+                    paymentEventId: undefined,
+                    updatedAt: now,
+                  };
+                }
+                if (
+                  paymentMethod === 'cash' &&
+                  !alreadyPaidIds.has(row.id) &&
+                  row.isPaid &&
+                  row.paymentMethod === 'bank_transfer'
+                ) {
+                  return row;
+                }
+                changed = true;
                 return {
                   ...row,
-                  isPaid: false,
-                  status: row.isDelivered ? ('delivered' as const) : ('pending' as const),
-                  paymentMethod: undefined,
-                  paidAt: undefined,
+                  isPaid: true,
+                  status: 'paid' as const,
+                  paymentMethod,
+                  paidAt: now,
                   paymentEventId: undefined,
                   updatedAt: now,
                 };
-              }
-              return {
-                ...row,
-                isPaid: true,
-                status: 'paid' as const,
-                paymentMethod,
-                paidAt: now,
-                paymentEventId: undefined,
-                updatedAt: now,
-              };
-            });
-
-            if (!changed) return;
-
-            const updatedSheet: DailySheet = {
-              ...targetSheet,
-              dishIds: targetSheet.dishIds || targetSheet.morningDishIds || [],
-              morningDishIds: targetSheet.morningDishIds ?? targetSheet.dishIds ?? [],
-              afternoonDishIds: targetSheet.afternoonDishIds ?? targetSheet.dishIds ?? [],
-              orders: newOrders,
-              updatedAt: now,
-            };
-
-            latestSheetsByDateRef.current.set(dateStr, updatedSheet);
-            setAllDailySheets((prev) =>
-              prev.map((s) => (s.date === dateStr ? updatedSheet : s))
-            );
-            setDailySheet((prev) =>
-              prev && prev.date === dateStr ? updatedSheet : prev
-            );
-
-            await pushDailySheetToFirestore(updatedSheet, dishes);
-          });
-
-        sheetWriteQueueRef.current.set(dateStr, nextTask);
-        tasks.push(nextTask);
+              });
+              if (!changed) return null;
+              return { ...sheet, orders: newOrders };
+            },
+            { alertOnError: false, rethrow: true }
+          )
+        );
       }
 
       await Promise.all(tasks);
     },
-    [dishes]
+    [enqueueSheetMutation]
   );
 
-  // MÓN ĂN & MENU: Ghi lên Firebase
-  const addOrUpdateDish = async (dish: Dish) => {
-    let updated: Dish[];
-    const exists = dishes.some(d => d.id === dish.id);
-    if (exists) {
-      updated = dishes.map(d => (d.id === dish.id ? dish : d));
-    } else {
-      updated = [...dishes, dish];
-    }
-    setDishes(updated);
-    // Ghi lên Firebase
-    await pushDishesToFirestore(updated).catch((e) => console.error('[Firebase] Lưu món thất bại:', e));
-
-    if (dailySheet && !exists) {
-      const currentMorning = dailySheet.morningDishIds ?? dailySheet.dishIds ?? [];
-      const currentAfternoon = dailySheet.afternoonDishIds ?? dailySheet.dishIds ?? [];
-
-      const newMorning = selectedSession === 'morning' ? [...currentMorning, dish.id] : currentMorning;
-      const newAfternoon = selectedSession === 'afternoon' ? [...currentAfternoon, dish.id] : currentAfternoon;
-
-      persistSheet({
-        ...dailySheet,
-        morningDishIds: newMorning,
-        afternoonDishIds: newAfternoon,
-        dishIds: newMorning,
-      });
-    }
-  };
-
-  const deleteDish = async (dishId: string) => {
-    const updated = dishes.filter(d => d.id !== dishId);
-    setDishes(updated);
-    // Ghi lên Firebase
-    await pushDishesToFirestore(updated).catch((e) => console.error('[Firebase] Lưu món thất bại:', e));
-
-    if (dailySheet) {
-      const currentMorning = dailySheet.morningDishIds ?? dailySheet.dishIds ?? [];
-      const currentAfternoon = dailySheet.afternoonDishIds ?? dailySheet.dishIds ?? [];
-      persistSheet({
-        ...dailySheet,
-        dishIds: (dailySheet.dishIds || []).filter(id => id !== dishId),
-        morningDishIds: currentMorning.filter(id => id !== dishId),
-        afternoonDishIds: currentAfternoon.filter(id => id !== dishId),
-      });
-    }
-  };
-
-  const toggleDishInDailyMenu = async (dishId: string, session?: MenuSession) => {
-    if (!dailySheet) return;
-    const targetSession = session || selectedSession;
-
-    const currentMorning = dailySheet.morningDishIds ?? dailySheet.dishIds ?? [];
-    const currentAfternoon = dailySheet.afternoonDishIds ?? dailySheet.dishIds ?? [];
-
-    let newMorning = [...currentMorning];
-    let newAfternoon = [...currentAfternoon];
-
-    if (targetSession === 'morning') {
-      if (newMorning.includes(dishId)) {
-        newMorning = newMorning.filter(id => id !== dishId);
+  // MÓN ĂN & MENU: Ghi lên Firebase (chỉ cập nhật cột menu trên sheet, không bao giờ đụng tới mảng orders)
+  const addOrUpdateDish = useCallback(
+    async (dish: Dish) => {
+      const currentDishes = dishesRef.current;
+      let updated: Dish[];
+      const exists = currentDishes.some((d) => d.id === dish.id);
+      if (exists) {
+        updated = currentDishes.map((d) => (d.id === dish.id ? dish : d));
       } else {
-        newMorning = [...newMorning, dishId];
+        updated = [...currentDishes, dish];
       }
-    } else {
-      if (newAfternoon.includes(dishId)) {
-        newAfternoon = newAfternoon.filter(id => id !== dishId);
-      } else {
-        newAfternoon = [...newAfternoon, dishId];
+      setDishes(updated);
+      dishesRef.current = updated;
+      await pushDishesToFirestore(updated).catch((e) =>
+        console.error('[Firebase] Lưu món thất bại:', e)
+      );
+
+      if (dailySheetRef.current && !exists) {
+        const targetDate = selectedDateRef.current;
+        const targetSession = selectedSession;
+        void enqueueSheetMutation(targetDate, (sheet) => {
+          const currentMorning = sheet.morningDishIds ?? sheet.dishIds ?? [];
+          const currentAfternoon = sheet.afternoonDishIds ?? sheet.dishIds ?? [];
+          const newMorning =
+            targetSession === 'morning' && !currentMorning.includes(dish.id)
+              ? [...currentMorning, dish.id]
+              : currentMorning;
+          const newAfternoon =
+            targetSession === 'afternoon' && !currentAfternoon.includes(dish.id)
+              ? [...currentAfternoon, dish.id]
+              : currentAfternoon;
+          return {
+            ...sheet,
+            morningDishIds: newMorning,
+            afternoonDishIds: newAfternoon,
+            dishIds: newMorning,
+          };
+        });
       }
-    }
+    },
+    [selectedSession, enqueueSheetMutation]
+  );
 
-    persistSheet({
-      ...dailySheet,
-      morningDishIds: newMorning,
-      afternoonDishIds: newAfternoon,
-      dishIds: newMorning,
-    });
-  };
+  const deleteDish = useCallback(
+    async (dishId: string) => {
+      const updated = dishesRef.current.filter((d) => d.id !== dishId);
+      setDishes(updated);
+      dishesRef.current = updated;
+      await pushDishesToFirestore(updated).catch((e) =>
+        console.error('[Firebase] Lưu món thất bại:', e)
+      );
 
-  const setDailyMenuColumns = async (dishIds: string[], session?: MenuSession) => {
-    if (!dailySheet) return;
-    const targetSession = session || selectedSession;
+      if (dailySheetRef.current) {
+        const targetDate = selectedDateRef.current;
+        void enqueueSheetMutation(targetDate, (sheet) => {
+          const currentMorning = sheet.morningDishIds ?? sheet.dishIds ?? [];
+          const currentAfternoon = sheet.afternoonDishIds ?? sheet.dishIds ?? [];
+          return {
+            ...sheet,
+            dishIds: (sheet.dishIds || []).filter((id) => id !== dishId),
+            morningDishIds: currentMorning.filter((id) => id !== dishId),
+            afternoonDishIds: currentAfternoon.filter((id) => id !== dishId),
+          };
+        });
+      }
+    },
+    [enqueueSheetMutation]
+  );
 
-    const currentMorning = dailySheet.morningDishIds ?? dailySheet.dishIds ?? [];
-    const currentAfternoon = dailySheet.afternoonDishIds ?? dailySheet.dishIds ?? [];
+  const toggleDishInDailyMenu = useCallback(
+    async (dishId: string, session?: MenuSession) => {
+      const targetDate = selectedDateRef.current;
+      const currentSheet = latestSheetsByDateRef.current.get(targetDate) || dailySheetRef.current;
+      if (!currentSheet) return;
+      const targetSession = session || selectedSession;
 
-    const newMorning = targetSession === 'morning' ? dishIds : currentMorning;
-    const newAfternoon = targetSession === 'afternoon' ? dishIds : currentAfternoon;
+      const currentIds =
+        targetSession === 'morning'
+          ? (currentSheet.morningDishIds ?? currentSheet.dishIds ?? [])
+          : (currentSheet.afternoonDishIds ?? currentSheet.dishIds ?? []);
+      const shouldInclude = !currentIds.includes(dishId);
 
-    persistSheet({
-      ...dailySheet,
-      morningDishIds: newMorning,
-      afternoonDishIds: newAfternoon,
-      dishIds: newMorning,
-    });
-  };
+      await enqueueSheetMutation(targetDate, (sheet) => {
+        const currentMorning = sheet.morningDishIds ?? sheet.dishIds ?? [];
+        const currentAfternoon = sheet.afternoonDishIds ?? sheet.dishIds ?? [];
 
-  const copyMenuSession = async (from: MenuSession, to: MenuSession) => {
-    if (!dailySheet) return;
-    const sourceIds = from === 'morning'
-      ? (dailySheet.morningDishIds ?? dailySheet.dishIds ?? [])
-      : (dailySheet.afternoonDishIds ?? dailySheet.dishIds ?? []);
+        let newMorning = [...currentMorning];
+        let newAfternoon = [...currentAfternoon];
 
-    const newMorning = to === 'morning' ? [...sourceIds] : (dailySheet.morningDishIds ?? dailySheet.dishIds ?? []);
-    const newAfternoon = to === 'afternoon' ? [...sourceIds] : (dailySheet.afternoonDishIds ?? dailySheet.dishIds ?? []);
+        if (targetSession === 'morning') {
+          newMorning = shouldInclude
+            ? newMorning.includes(dishId)
+              ? newMorning
+              : [...newMorning, dishId]
+            : newMorning.filter((id) => id !== dishId);
+        } else {
+          newAfternoon = shouldInclude
+            ? newAfternoon.includes(dishId)
+              ? newAfternoon
+              : [...newAfternoon, dishId]
+            : newAfternoon.filter((id) => id !== dishId);
+        }
 
-    persistSheet({
-      ...dailySheet,
-      morningDishIds: newMorning,
-      afternoonDishIds: newAfternoon,
-      dishIds: newMorning,
-    });
-  };
-
-  // Đảo toàn bộ đơn hàng và menu giữa Ca Sáng <-> Ca Chiều của ngày đang chọn
-  const swapSessions = useCallback(async () => {
-    if (!dailySheet) return;
-
-    const currentMorningIds = dailySheet.morningDishIds ?? dailySheet.dishIds ?? [];
-    const currentAfternoonIds = dailySheet.afternoonDishIds ?? dailySheet.dishIds ?? [];
-    const now = new Date().toISOString();
-
-    const swappedOrders: OrderRow[] = (dailySheet.orders || []).map((row) => ({
-      ...row,
-      session: (row.session || 'morning') === 'morning' ? 'afternoon' : 'morning',
-      updatedAt: now,
-    }));
-
-    const newMorningIds = [...currentAfternoonIds];
-    const newAfternoonIds = [...currentMorningIds];
-
-    setSelectedSession((prev) => (prev === 'morning' ? 'afternoon' : 'morning'));
-
-    await persistSheet({
-      ...dailySheet,
-      morningDishIds: newMorningIds,
-      afternoonDishIds: newAfternoonIds,
-      dishIds: newMorningIds,
-      orders: swappedOrders,
-      updatedAt: now,
-    });
-  }, [dailySheet, persistSheet]);
-
-  const deleteDailySheet = useCallback(async (dateStr: string) => {
-    // 1. Xóa trên Firebase
-    await deleteDailySheetFromFirestore(dateStr);
-
-    // 3. Nếu đang xem đúng ngày này, làm sạch orders về mảng rỗng
-    if (selectedDate === dateStr) {
-      setDailySheet((prev) => {
-        if (!prev) return null;
         return {
-          ...prev,
-          orders: [],
-          updatedAt: new Date().toISOString(),
+          ...sheet,
+          morningDishIds: newMorning,
+          afternoonDishIds: newAfternoon,
+          dishIds: newMorning,
         };
       });
-    }
+    },
+    [selectedSession, enqueueSheetMutation]
+  );
 
-    // 4. Cập nhật lại danh sách các ngày có đơn
-    await refreshSalesDays();
-  }, [selectedDate, refreshSalesDays]);
+  const setDailyMenuColumns = useCallback(
+    async (dishIds: string[], session?: MenuSession) => {
+      const targetDate = selectedDateRef.current;
+      if (!dailySheetRef.current) return;
+      const targetSession = session || selectedSession;
 
-  const resetToPhotoData = () => {
-    if (!dailySheet) return;
-    const defaultIds = INITIAL_DISHES.map(d => d.id);
+      await enqueueSheetMutation(targetDate, (sheet) => {
+        const currentMorning = sheet.morningDishIds ?? sheet.dishIds ?? [];
+        const currentAfternoon = sheet.afternoonDishIds ?? sheet.dishIds ?? [];
+        const newMorning = targetSession === 'morning' ? dishIds : currentMorning;
+        const newAfternoon = targetSession === 'afternoon' ? dishIds : currentAfternoon;
+        return {
+          ...sheet,
+          morningDishIds: newMorning,
+          afternoonDishIds: newAfternoon,
+          dishIds: newMorning,
+        };
+      });
+    },
+    [selectedSession, enqueueSheetMutation]
+  );
+
+  const copyMenuSession = useCallback(
+    async (from: MenuSession, to: MenuSession) => {
+      const targetDate = selectedDateRef.current;
+      if (!dailySheetRef.current) return;
+
+      await enqueueSheetMutation(targetDate, (sheet) => {
+        const sourceIds =
+          from === 'morning'
+            ? (sheet.morningDishIds ?? sheet.dishIds ?? [])
+            : (sheet.afternoonDishIds ?? sheet.dishIds ?? []);
+
+        const newMorning =
+          to === 'morning' ? [...sourceIds] : (sheet.morningDishIds ?? sheet.dishIds ?? []);
+        const newAfternoon =
+          to === 'afternoon' ? [...sourceIds] : (sheet.afternoonDishIds ?? sheet.dishIds ?? []);
+
+        return {
+          ...sheet,
+          morningDishIds: newMorning,
+          afternoonDishIds: newAfternoon,
+          dishIds: newMorning,
+        };
+      });
+    },
+    [enqueueSheetMutation]
+  );
+
+  // Đảo toàn bộ đơn hàng và menu giữa Ca Sáng <-> Ca Chiều của ngày đang chọn (atomic trên bản server mới nhất)
+  const swapSessions = useCallback(async () => {
+    const targetDate = selectedDateRef.current;
+    if (!dailySheetRef.current) return;
+
+    const now = new Date().toISOString();
+    setSelectedSession((prev) => (prev === 'morning' ? 'afternoon' : 'morning'));
+
+    await enqueueSheetMutation(
+      targetDate,
+      (sheet) => {
+        const currentMorningIds = sheet.morningDishIds ?? sheet.dishIds ?? [];
+        const currentAfternoonIds = sheet.afternoonDishIds ?? sheet.dishIds ?? [];
+        const swappedOrders: OrderRow[] = (sheet.orders || []).map((row) => ({
+          ...row,
+          session: (row.session || 'morning') === 'morning' ? 'afternoon' : 'morning',
+          updatedAt: now,
+        }));
+        return {
+          ...sheet,
+          morningDishIds: [...currentAfternoonIds],
+          afternoonDishIds: [...currentMorningIds],
+          dishIds: [...currentAfternoonIds],
+          orders: swappedOrders,
+          updatedAt: now,
+        };
+      },
+      { optimistic: false }
+    );
+  }, [enqueueSheetMutation]);
+
+  const deleteDailySheet = useCallback(
+    async (dateStr: string) => {
+      const prevTask = sheetWriteQueueRef.current.get(dateStr) || Promise.resolve();
+      const deleteTask = prevTask
+        .catch(() => {})
+        .then(async () => {
+          pendingOpsByDateRef.current.delete(dateStr);
+          recentlyCommittedAtRef.current.delete(dateStr);
+          await deleteDailySheetFromFirestore(dateStr);
+          serverSheetsByDateRef.current.delete(dateStr);
+          syncProjectedDateToState(dateStr, { updateSelectedEvenIfMissing: true });
+          await refreshSalesDays();
+        });
+
+      sheetWriteQueueRef.current.set(dateStr, deleteTask);
+      await deleteTask;
+    },
+    [syncProjectedDateToState, refreshSalesDays]
+  );
+
+  const resetToPhotoData = useCallback(() => {
+    const targetDate = selectedDateRef.current;
+    if (!dailySheetRef.current) return;
+    const defaultIds = INITIAL_DISHES.map((d) => d.id);
     setDishes(INITIAL_DISHES);
-    pushDishesToFirestore(INITIAL_DISHES);
-    persistSheet({
-      date: selectedDate,
+    dishesRef.current = INITIAL_DISHES;
+    void pushDishesToFirestore(INITIAL_DISHES);
+    void enqueueSheetMutation(targetDate, () => ({
+      date: targetDate,
       dishIds: defaultIds,
       morningDishIds: defaultIds,
       afternoonDishIds: defaultIds,
       orders: INITIAL_ORDERS,
       updatedAt: new Date().toISOString(),
-    });
-  };
+    }));
+  }, [enqueueSheetMutation]);
 
   const effectiveIsLoading =
     isAuthLoading ||

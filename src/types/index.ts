@@ -55,6 +55,7 @@ export interface DailySheet {
   afternoonDishIds?: string[]; // Danh sách ID món cho Ca Chiều
   orders: OrderRow[];
   notes?: string;
+  revision?: number;        // Phiên bản tăng dần trong Firestore transaction chống ghi đè / snapshot cũ đến trễ
   updatedAt: string;
 }
 
