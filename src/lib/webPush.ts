@@ -102,12 +102,11 @@ export function buildBankTransferPushPayload(
   const sessionDateLabel = formatSessionDateLabel(settleResult?.order);
   const sessionSuffix = sessionDateLabel ? ` (Đơn ${sessionDateLabel})` : '';
 
-  let title = `Nhận ${amountText} · ${bankLabel}`;
+  let title = `Nhận ${amountText} · ${customerLabel || evt?.orderCode || bankLabel}`;
   let body = evt.content || evt.raw.slice(0, 140);
   let url = '/admin/invoice';
 
   if (settleResult?.settled && settleResult.order) {
-    title = `Nhận ${amountText} · ${customerLabel || evt.orderCode}`;
     body = customerLabel
       ? `${customerLabel} đã chuyển khoản thanh toán${sessionSuffix}`
       : `Đơn ${evt.orderCode} đã chuyển khoản thanh toán${sessionSuffix}`;
@@ -117,7 +116,7 @@ export function buildBankTransferPushPayload(
     body = `${customerLabel || evt.orderCode}${sessionSuffix} · Cần ${formatVnd(settleResult.order.expectedAmount)} (${bankLabel})`;
     url = '/admin/invoice';
   } else if (customerLabel) {
-    body = `${customerLabel}${sessionSuffix} · ${evt.content || bankLabel}`;
+    body = `${customerLabel} đã chuyển khoản ${sessionSuffix}`;
   }
 
   return {

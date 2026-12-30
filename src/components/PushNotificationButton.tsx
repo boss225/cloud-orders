@@ -680,9 +680,6 @@ export default function PushNotificationButton({ variant = 'navbar' }: Props) {
 
                           <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] leading-tight">
                             <div className="flex flex-wrap items-center gap-1 min-w-0">
-                              <span className="font-bold text-slate-500 tabular-nums">
-                                #{item.orderStt}
-                              </span>
                               <span
                                 className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md font-bold ${
                                   isMorning
@@ -696,16 +693,9 @@ export default function PushNotificationButton({ variant = 'navbar' }: Props) {
                                   <Moon className="w-2.5 h-2.5" aria-hidden="true" />
                                 )}
                                 <span>
-                                  {isMorning ? 'Sáng' : 'Chiều'}{' '}
                                   {formatShortOrderDate(item.date, todayStr)}
                                 </span>
                               </span>
-
-                              {item.bank && (
-                                <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 font-semibold truncate max-w-[84px]">
-                                  {item.bank}
-                                </span>
-                              )}
 
                               {item.status === 'settled' ? (
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100/90 text-emerald-800 font-bold">
