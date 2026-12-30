@@ -1,8 +1,15 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { usePathname } from "next/navigation";
-import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import type { ActiveSalesDayInfo } from "@/context/OrderContext";
 import { formatCurrency, formatDateVN, getTodayString } from "@/lib/utils";
 
@@ -36,7 +43,11 @@ interface CalendarDayCell {
   isCurrentMonth: boolean;
 }
 
-function parseDateParts(dateStr: string): { year: number; month: number; day: number } {
+function parseDateParts(dateStr: string): {
+  year: number;
+  month: number;
+  day: number;
+} {
   const parts = dateStr.split("-").map(Number);
   if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
     return { year: parts[0], month: parts[1] - 1, day: parts[2] };
@@ -162,7 +173,8 @@ export default function DatePickerCalendar({
     const popRect = popoverEl.getBoundingClientRect();
     const gap = 8;
     const margin = 8;
-    const popWidth = popRect.width || Math.min(304, window.innerWidth - margin * 2);
+    const popWidth =
+      popRect.width || Math.min(304, window.innerWidth - margin * 2);
     const popHeight = popRect.height || 360;
 
     let top = triggerRect.bottom + gap;
@@ -170,7 +182,8 @@ export default function DatePickerCalendar({
       top = Math.max(margin, triggerRect.top - popHeight - gap);
     }
 
-    const centeredLeft = triggerRect.left + triggerRect.width / 2 - popWidth / 2;
+    const centeredLeft =
+      triggerRect.left + triggerRect.width / 2 - popWidth / 2;
     const maxLeft = Math.max(margin, window.innerWidth - popWidth - margin);
     const left = Math.min(Math.max(margin, centeredLeft), maxLeft);
 
@@ -252,7 +265,8 @@ export default function DatePickerCalendar({
       const toggleEvent = event as Event & { newState?: string };
       const nextOpen =
         toggleEvent.newState === "open" ||
-        (toggleEvent.newState === undefined && popoverEl.matches(":popover-open"));
+        (toggleEvent.newState === undefined &&
+          popoverEl.matches(":popover-open"));
       setIsOpen(nextOpen);
 
       const supportsAnchorPos =
@@ -404,12 +418,6 @@ export default function DatePickerCalendar({
         }`}
       >
         <span>{formatDisplayDate(selectedDate)}</span>
-        <Calendar
-          className={`w-3.5 h-3.5 shrink-0 ${
-            isOpen ? "text-orange-600" : "text-slate-500"
-          }`}
-          aria-hidden="true"
-        />
       </button>
 
       <div
@@ -514,7 +522,9 @@ export default function DatePickerCalendar({
                     {orderDays > 0 && (
                       <span
                         className={`text-[10px] leading-tight tabular-nums ${
-                          isViewingMonth ? "text-orange-100" : "text-emerald-600"
+                          isViewingMonth
+                            ? "text-orange-100"
+                            : "text-emerald-600"
                         }`}
                       >
                         {orderDays} ngày
@@ -579,13 +589,15 @@ export default function DatePickerCalendar({
                       "text-slate-300 font-normal hover:bg-slate-50 hover:text-slate-500";
                   }
 
-                  const dayTooltip = hasOrders && salesInfo
-                    ? `${formatDateVN(cell.dateStr)} • ${salesInfo.orderCount} đơn (${formatCurrency(salesInfo.totalRevenue)})`
-                    : formatDateVN(cell.dateStr);
+                  const dayTooltip =
+                    hasOrders && salesInfo
+                      ? `${formatDateVN(cell.dateStr)} • ${salesInfo.orderCount} đơn (${formatCurrency(salesInfo.totalRevenue)})`
+                      : formatDateVN(cell.dateStr);
 
-                  const dayAriaLabel = hasOrders && salesInfo
-                    ? `${formatDateVN(cell.dateStr)}, có ${salesInfo.orderCount} đơn hàng`
-                    : formatDateVN(cell.dateStr);
+                  const dayAriaLabel =
+                    hasOrders && salesInfo
+                      ? `${formatDateVN(cell.dateStr)}, có ${salesInfo.orderCount} đơn hàng`
+                      : formatDateVN(cell.dateStr);
 
                   return (
                     <button
@@ -617,7 +629,8 @@ export default function DatePickerCalendar({
             </span>
             {previewInfo ? (
               <span className="font-bold text-emerald-700 tabular-nums whitespace-nowrap">
-                {previewInfo.orderCount} đơn · {formatCurrency(previewInfo.totalRevenue)}
+                {previewInfo.orderCount} đơn ·{" "}
+                {formatCurrency(previewInfo.totalRevenue)}
               </span>
             ) : (
               <span className="text-slate-400 italic whitespace-nowrap">
@@ -634,12 +647,12 @@ export default function DatePickerCalendar({
                 aria-hidden="true"
               />
               <span>
-                Có đơn
                 {currentMonthOrderDaysCount > 0 && (
-                  <strong className="ml-1 text-emerald-700 tabular-nums">
-                    ({currentMonthOrderDaysCount})
+                  <strong className="mr-1 text-emerald-700 tabular-nums">
+                    {currentMonthOrderDaysCount}
                   </strong>
                 )}
+                Ngày có đơn
               </span>
             </div>
 

@@ -38,6 +38,7 @@ interface OrderGridViewProps {
   onDeleteRow: (orderId: string) => void;
   onRequireLogin: () => void;
   onOpenPayment: (order: OrderRow) => void;
+  highlightedOrderId?: string | null;
   scrollContainerRef: React.RefObject<HTMLDivElement>;
 }
 
@@ -118,6 +119,7 @@ export default function OrderGridView({
   onDeleteRow,
   onRequireLogin,
   onOpenPayment,
+  highlightedOrderId,
   scrollContainerRef,
 }: OrderGridViewProps) {
   return (
@@ -178,13 +180,20 @@ export default function OrderGridView({
               );
               const orderStt = order.stt || idx + 1;
 
+              const isHighlighted = highlightedOrderId === order.id;
+
               return (
                 <article
                   key={order.id}
+                  data-order-id={order.id}
                   className={`order-card rounded-xl border shadow-xs transition-colors ${
-                    order.isPaid ? 'bg-orange-50/75 border-orange-500' : isDelivered
-                      ? 'bg-emerald-50/75 border-emerald-300'
-                      : 'bg-white border-slate-400 hover:border-slate-900'
+                    isHighlighted
+                      ? 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-400/70'
+                      : order.isPaid
+                        ? 'bg-orange-50/75 border-orange-500'
+                        : isDelivered
+                          ? 'bg-emerald-50/75 border-emerald-300'
+                          : 'bg-white border-slate-400 hover:border-slate-900'
                   }`}
                 >
                   {/* 1. Header: STT + Địa chỉ / Tên khách + Nút tích Giao gọn */}

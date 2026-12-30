@@ -419,6 +419,7 @@ export default function OrderSheetTable({
   const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilter>("all");
   const [selectedDishId, setSelectedDishId] = useState<string | null>(null);
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
+  const [highlightedOrderId, setHighlightedOrderId] = useState<string | null>(null);
   const [isSwappingSessions, setIsSwappingSessions] = useState(false);
   const swapDialogRef = useRef<HTMLDialogElement>(null);
   const paymentOrder = paymentOrderId
@@ -550,7 +551,7 @@ export default function OrderSheetTable({
     filteredOrders.some((order) => order.id === scrollToOrderId),
   );
 
-  // Tự động cuộn xuống cuối danh sách (Table hoặc Grid) sau khi tạo đơn mới thành công
+  // Tự động cuộn tới đơn mục tiêu (sau khi tạo mới hoặc bấm từ danh sách thông báo nhận tiền)
   useEffect(() => {
     if (!scrollToOrderId || !hasTargetInSession) return;
 
@@ -563,14 +564,33 @@ export default function OrderSheetTable({
 
     const frameId = window.requestAnimationFrame(() => {
       const container = scrollContainerRef.current;
+      const prefersReducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      const behavior: ScrollBehavior = prefersReducedMotion ? "auto" : "smooth";
+
+      let scrolledSpecific = false;
       if (container) {
-        const prefersReducedMotion = window.matchMedia(
-          "(prefers-reduced-motion: reduce)",
-        ).matches;
-        container.scrollTo({
-          top: container.scrollHeight,
-          behavior: prefersReducedMotion ? "auto" : "smooth",
-        });
+        const escapedId =
+          typeof CSS !== "undefined" && typeof CSS.escape === "function"
+            ? CSS.escape(scrollToOrderId)
+            : scrollToOrderId.replace(/["\\]/g, "\\$&");
+        const targetEl = container.querySelector<HTMLElement>(
+          `[data-order-id="${escapedId}"]`,
+        );
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior, block: "center", inline: "nearest" });
+          scrolledSpecific = true;
+        } else {
+          container.scrollTo({
+            top: container.scrollHeight,
+            behavior,
+          });
+        }
+      }
+
+      if (scrolledSpecific) {
+        setHighlightedOrderId(scrollToOrderId);
       }
       onScrolledToOrder?.();
     });
@@ -586,6 +606,12 @@ export default function OrderSheetTable({
     viewMode,
     onScrolledToOrder,
   ]);
+
+  useEffect(() => {
+    if (!highlightedOrderId) return;
+    const timer = window.setTimeout(() => setHighlightedOrderId(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [highlightedOrderId]);
 
   if (isLoading || (!dailySheet && !loadError)) {
     return (
@@ -907,6 +933,7 @@ export default function OrderSheetTable({
           onDeleteRow={deleteOrderRow}
           onRequireLogin={openLoginModal}
           onOpenPayment={(order) => setPaymentOrderId(order.id)}
+          highlightedOrderId={highlightedOrderId}
           scrollContainerRef={scrollContainerRef}
         />
       ) : (
@@ -1063,17 +1090,22 @@ export default function OrderSheetTable({
                         ? "bg-slate-50 group-hover/row:bg-amber-50"
                         : "bg-white group-hover/row:bg-amber-50";
 
+                  const isHighlighted = highlightedOrderId === order.id;
+
                   return (
                     <tr
                       key={order.id}
+                      data-order-id={order.id}
                       className={`group/row transition-colors ${
-                        isPaid
-                          ? "bg-orange-100/70"
-                          : isDelivered
-                            ? "bg-emerald-50/60"
-                            : isOddRow
-                              ? "bg-slate-50/90 hover:bg-amber-50/40"
-                              : "bg-white hover:bg-amber-50/40"
+                        isHighlighted
+                          ? "bg-emerald-100/90 ring-2 ring-inset ring-emerald-500"
+                          : isPaid
+                            ? "bg-orange-100/70"
+                            : isDelivered
+                              ? "bg-emerald-50/60"
+                              : isOddRow
+                                ? "bg-slate-50/90 hover:bg-amber-50/40"
+                                : "bg-white hover:bg-amber-50/40"
                       }`}
                     >
                       {/* STT */}

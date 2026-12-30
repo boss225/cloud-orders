@@ -61,6 +61,9 @@ interface OrderContextType {
   allDailySheets: DailySheet[];
   savedDaysCount: number;
   isFirebaseConfigured: boolean;
+  focusedOrderId: string | null;
+  focusOrder: (date: string, session: MenuSession, orderId: string) => void;
+  clearFocusedOrder: () => void;
   // Order actions
   addOrderRow: (data: Partial<OrderRow>) => OrderRow | null;
   updateOrderRow: (rowId: string, updates: Partial<OrderRow>) => void;
@@ -222,6 +225,17 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
   const [syncVersion, setSyncVersion] = useState(0);
   const [allDailySheets, setAllDailySheets] = useState<DailySheet[]>([]);
   const [isFirebaseConfigured, setIsFirebaseConfigured] = useState<boolean>(false);
+  const [focusedOrderId, setFocusedOrderId] = useState<string | null>(null);
+
+  const focusOrder = useCallback((date: string, session: MenuSession, orderId: string) => {
+    setSelectedDate(date);
+    setSelectedSession(session);
+    setFocusedOrderId(orderId);
+  }, []);
+
+  const clearFocusedOrder = useCallback(() => {
+    setFocusedOrderId(null);
+  }, []);
 
   const retryCountRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
@@ -1445,6 +1459,9 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         allDailySheets,
         savedDaysCount: activeSalesDays.length,
         isFirebaseConfigured,
+        focusedOrderId,
+        focusOrder,
+        clearFocusedOrder,
         addOrderRow,
         updateOrderRow,
         deleteOrderRow,

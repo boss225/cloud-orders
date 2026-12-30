@@ -11,7 +11,7 @@ import { Plus, Lock, Sun, Moon } from 'lucide-react';
 
 export default function HomePage() {
   const { isLoggedIn, isAdmin, openLoginModal } = useAuth();
-  const { selectedSession } = useOrder();
+  const { selectedSession, focusedOrderId, clearFocusedOrder } = useOrder();
   const [isRowModalOpen, setIsRowModalOpen] = useState(false);
   const [isKitchenSummaryOpen, setIsKitchenSummaryOpen] = useState(false);
   const [editingRow, setEditingRow] = useState<OrderRow | null>(null);
@@ -23,7 +23,8 @@ export default function HomePage() {
 
   const handleScrolledToOrder = useCallback(() => {
     setPendingScrollOrderId(null);
-  }, []);
+    clearFocusedOrder();
+  }, [clearFocusedOrder]);
 
   const handleEditRow = (row: OrderRow) => {
     if (!isAdmin) {
@@ -52,7 +53,7 @@ export default function HomePage() {
         onEditRow={handleEditRow}
         onAddNew={handleAddNew}
         onOpenKitchenSummary={() => setIsKitchenSummaryOpen(true)}
-        scrollToOrderId={pendingScrollOrderId}
+        scrollToOrderId={pendingScrollOrderId || focusedOrderId}
         onScrolledToOrder={handleScrolledToOrder}
       />
 

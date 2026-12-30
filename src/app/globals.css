@@ -546,6 +546,65 @@
   }
 }
 
+/* Push notification popover: Native Popover API + CSS Anchor Positioning */
+.push-notif-popover {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  color: inherit;
+}
+
+@supports not selector(:popover-open) {
+  .push-notif-popover:not(.\:popover-open):not([data-fallback-open="true"]) {
+    display: none;
+  }
+}
+
+.push-notif-popover-panel {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+@starting-style {
+  .push-notif-popover:popover-open .push-notif-popover-panel {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .push-notif-popover-panel {
+    transition: none;
+  }
+}
+
+@supports (position-area: block-end) {
+  .push-notif-popover {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  }
+
+  .push-notif-popover-panel {
+    margin-block-start: 0.5rem;
+  }
+
+  @media (max-width: 639px) {
+    @supports (top: anchor(bottom)) {
+      .push-notif-popover {
+        position-area: none;
+        top: anchor(bottom);
+        inset-inline: 0.75rem;
+        margin-inline: auto;
+        width: fit-content;
+        max-width: calc(100vw - 1.5rem);
+      }
+    }
+  }
+}
+
 /* Mobile Navigation Drawer: Modal <dialog> + CSS Scroll Snap + Scroll-driven backdrop */
 .nav-drawer {
   --drawer-width: min(21rem, 84dvw, calc(100dvw - 24px));
