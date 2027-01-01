@@ -709,8 +709,9 @@ dialog::backdrop {
   padding: 0;
   border: 0;
   background: transparent;
-  width: min(26rem, calc(100vw - 1.5rem));
+  width: min(27.5rem, calc(100vw - 1.5rem));
   max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
   overflow: visible;
   color: inherit;
 }

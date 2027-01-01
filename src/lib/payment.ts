@@ -1,3 +1,5 @@
+export const MERGED_BILL_CODE_PREFIX = 'KOVQRCOG';
+
 /** Mã thanh toán ngắn, ổn định theo id đơn và đủ ngắn để khách nhập nội dung CK. */
 export function getOrderPaymentCode(orderId: string): string {
   const compact = (orderId || '')
@@ -7,12 +9,45 @@ export function getOrderPaymentCode(orderId: string): string {
   return `KOVQRCO${compact.slice(-18)}`;
 }
 
-export function getVietQrUrl(amount: number, orderId: string): string {
+function fnv1a32(input: string, seed: number): number {
+  let hash = seed >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+/**
+ * Mã thanh toán ổn định (deterministic) cho Bill gộp nhiều đơn:
+ * Bắt đầu bằng KOVQRCOG + 12 ký tự [0-9A-Z] => tổng 20 ký tự, khớp regex KOVQRCO[A-Z0-9]{6,18}
+ * của bank webhook và không thể trùng với mã đơn lẻ (bắt đầu bằng chữ số timestamp).
+ */
+export function getMergedBillPaymentCode(orderIds: string[]): string {
+  const normalized = Array.from(
+    new Set(orderIds.map((id) => (id || '').trim()).filter(Boolean))
+  ).sort();
+  const payload = normalized.join('|');
+  const h1 = fnv1a32(`mb1:${payload}`, 2166136261).toString(36).toUpperCase().padStart(6, '0').slice(-6);
+  const h2 = fnv1a32(`mb2:${payload}`, 3735928559).toString(36).toUpperCase().padStart(6, '0').slice(-6);
+  return `${MERGED_BILL_CODE_PREFIX}${h1}${h2}`;
+}
+
+export function isMergedBillPaymentCode(code: string | null | undefined): boolean {
+  if (!code) return false;
+  return code.trim().toUpperCase().startsWith(MERGED_BILL_CODE_PREFIX);
+}
+
+export function getVietQrUrlForCode(amount: number, paymentCode: string): string {
   const params = new URLSearchParams({
     amount: String(Math.max(0, Math.round(amount))),
-    addInfo: getOrderPaymentCode(orderId),
+    addInfo: paymentCode.trim().toUpperCase(),
   });
   return `https://img.vietqr.io/image/vcb-0651000791618-qr_only.svg?${params.toString()}`;
+}
+
+export function getVietQrUrl(amount: number, orderId: string): string {
+  return getVietQrUrlForCode(amount, getOrderPaymentCode(orderId));
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {

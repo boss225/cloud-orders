@@ -43,6 +43,7 @@ export interface OrderRow {
   shippingAmount?: number;
   isDelivered?: boolean;
   hasCheckmark?: boolean;
+  isQuickOrder?: boolean;   // Đơn ngoài / đơn nhanh (không phụ thuộc menu bật trong ngày)
   totalPrice?: number;
   createdAt: string;
   updatedAt?: string;
@@ -202,6 +203,35 @@ export interface ArchivedDebt {
   paymentMethod?: PaymentMethod;
   paidAt?: string;
   archivedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ===== Hóa đơn gộp nhiều đơn / nhiều ngày / nhiều ca =====
+export interface MergedBillOrderRef {
+  orderId: string;
+  source: 'sheet' | 'archived';
+  date: string;                 // YYYY-MM-DD
+  session: MenuSession;
+  stt: number;
+  amount: number;               // Snapshot tổng tiền đơn lúc tạo bill gộp
+}
+
+export interface MergedBillRecord {
+  id: string;                   // = paymentCode (Document ID trên collection merged_bills)
+  paymentCode: string;          // KOVQRCOG...
+  customerName: string;
+  roomOrAddress: string;
+  phone?: string;
+  orders: MergedBillOrderRef[];
+  orderCount: number;
+  totalAmount: number;
+  dateFrom: string;             // Ngày sớm nhất YYYY-MM-DD
+  dateTo: string;               // Ngày muộn nhất YYYY-MM-DD
+  isPaid: boolean;
+  paymentMethod?: PaymentMethod;
+  paidAt?: string;
+  paymentEventId?: string;
   createdAt: string;
   updatedAt: string;
 }

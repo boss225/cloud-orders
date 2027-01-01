@@ -11,10 +11,19 @@ import React, {
 import Link from "next/link";
 import { useOrder } from "@/context/OrderContext";
 import { useAuth } from "@/context/AuthContext";
-import { Dish, OrderRow } from "@/types";
+import { Dish, OrderRow, PaymentMethod } from "@/types";
 import OrderGridView from "@/components/OrderGridView";
 import PaymentBillModal from "@/components/PaymentBillModal";
-import SwapSessionsDialog from "@/components/SwapSessionsDialog";
+import MergedPaymentBillModal from "@/components/MergedPaymentBillModal";
+import SwapSessionsDialog, {
+  MoveSessionSelection,
+} from "@/components/SwapSessionsDialog";
+import { markMergedBillPaymentInFirestore } from "@/lib/firestoreSync";
+import {
+  getAllDeliveredUnpaidOrders,
+  MergeableOrderItem,
+  sheetOrderToMergeableItem,
+} from "@/lib/mergedBill";
 import {
   formatCurrency,
   roundQuantity,
@@ -393,6 +402,7 @@ export default function OrderSheetTable({
   const {
     selectedDate,
     dailySheet,
+    allDailySheets,
     dishes,
     activeDishes,
     morningDishes,
@@ -410,7 +420,9 @@ export default function OrderSheetTable({
     confirmCashPayment,
     updateOrderRow,
     deleteOrderRow,
+    setMultipleOrdersPaymentStatus,
     swapSessions,
+    moveSessionToTarget,
   } = useOrder();
 
   const { isLoggedIn, isAdmin, openLoginModal } = useAuth();
@@ -419,12 +431,67 @@ export default function OrderSheetTable({
   const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilter>("all");
   const [selectedDishId, setSelectedDishId] = useState<string | null>(null);
   const [paymentOrderId, setPaymentOrderId] = useState<string | null>(null);
+  const [mergedBillTargets, setMergedBillTargets] = useState<
+    Array<{ date: string; orderId: string }> | null
+  >(null);
   const [highlightedOrderId, setHighlightedOrderId] = useState<string | null>(null);
   const [isSwappingSessions, setIsSwappingSessions] = useState(false);
+  const [swapDialogOpenNonce, setSwapDialogOpenNonce] = useState(0);
   const swapDialogRef = useRef<HTMLDialogElement>(null);
   const paymentOrder = paymentOrderId
     ? dailySheet?.orders.find((order) => order.id === paymentOrderId) || null
     : null;
+
+  const availableOrdersToMerge = useMemo<MergeableOrderItem[]>(() => {
+    if (!paymentOrder || paymentOrder.isPaid || !paymentOrder.isDelivered) return [];
+    return getAllDeliveredUnpaidOrders({
+      allDailySheets,
+      dishes,
+      excludeOrderIds: [paymentOrder.id],
+    });
+  }, [paymentOrder, allDailySheets, dishes]);
+
+  const activeMergedBillOrders = useMemo<MergeableOrderItem[]>(() => {
+    if (!mergedBillTargets || mergedBillTargets.length === 0) return [];
+    const dishMap = new Map(dishes.map((d) => [d.id, d]));
+    const sheetByDate = new Map(allDailySheets.map((s) => [s.date, s]));
+    const list: MergeableOrderItem[] = [];
+    for (const target of mergedBillTargets) {
+      const sheet = sheetByDate.get(target.date);
+      const order = sheet?.orders.find((o) => o.id === target.orderId);
+      if (order) {
+        list.push(sheetOrderToMergeableItem(target.date, order, dishMap));
+      }
+    }
+    return list;
+  }, [mergedBillTargets, dishes, allDailySheets]);
+
+  const availableOrdersToAddToMerged = useMemo<MergeableOrderItem[]>(() => {
+    if (activeMergedBillOrders.length === 0) return [];
+    return getAllDeliveredUnpaidOrders({
+      allDailySheets,
+      dishes,
+      excludeOrderIds: activeMergedBillOrders.map((o) => o.id),
+    });
+  }, [activeMergedBillOrders, allDailySheets, dishes]);
+
+  const handleMarkMergedOrdersPaid = useCallback(
+    async (
+      targetOrders: MergeableOrderItem[],
+      method: PaymentMethod | null,
+      paymentCode: string,
+    ) => {
+      if (targetOrders.length === 0) return;
+      await setMultipleOrdersPaymentStatus(
+        targetOrders.map((o) => ({ date: o.date, rowId: o.id })),
+        method,
+      );
+      void markMergedBillPaymentInFirestore(paymentCode, method).catch((err) =>
+        console.warn("[MergedBill] Cập nhật trạng thái bill gộp lỗi:", err),
+      );
+    },
+    [setMultipleOrdersPaymentStatus],
+  );
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Khôi phục chế độ hiển thị đã lưu (mặc định luôn là 'table' trên mọi thiết bị)
@@ -465,7 +532,7 @@ export default function OrderSheetTable({
     setSelectedDishId(null);
   }, []);
 
-  const canSwapSessions = useMemo(() => {
+  const canSwapSameDay = useMemo(() => {
     if (!dailySheet) return false;
     if (morningOrders.length > 0 || afternoonOrders.length > 0) return true;
     if (morningDishes.length !== afternoonDishes.length) return true;
@@ -480,17 +547,34 @@ export default function OrderSheetTable({
     afternoonDishes,
   ]);
 
+  const canTransferSessions = useMemo(() => {
+    if (!dailySheet) return false;
+    return (
+      morningOrders.length > 0 ||
+      afternoonOrders.length > 0 ||
+      morningDishes.length > 0 ||
+      afternoonDishes.length > 0
+    );
+  }, [
+    dailySheet,
+    morningOrders.length,
+    afternoonOrders.length,
+    morningDishes.length,
+    afternoonDishes.length,
+  ]);
+
   const handleOpenSwapDialog = useCallback(() => {
     if (!isAdmin) {
       openLoginModal();
       return;
     }
-    if (!canSwapSessions || isSwappingSessions) return;
+    if (!canTransferSessions || isSwappingSessions) return;
+    setSwapDialogOpenNonce((n) => n + 1);
     const dialog = swapDialogRef.current;
     if (dialog && !dialog.open) {
       dialog.showModal();
     }
-  }, [isAdmin, openLoginModal, canSwapSessions, isSwappingSessions]);
+  }, [isAdmin, openLoginModal, canTransferSessions, isSwappingSessions]);
 
   const handleConfirmSwapSessions = useCallback(async () => {
     if (!isAdmin || isSwappingSessions) return;
@@ -501,6 +585,19 @@ export default function OrderSheetTable({
       setIsSwappingSessions(false);
     }
   }, [isAdmin, isSwappingSessions, swapSessions]);
+
+  const handleConfirmMoveSession = useCallback(
+    async (selection: MoveSessionSelection) => {
+      if (!isAdmin || isSwappingSessions) return;
+      setIsSwappingSessions(true);
+      try {
+        await moveSessionToTarget(selection);
+      } finally {
+        setIsSwappingSessions(false);
+      }
+    },
+    [isAdmin, isSwappingSessions, moveSessionToTarget],
+  );
 
   const allDishesMap = useMemo(() => {
     const map = new Map<string, Dish>();
@@ -737,21 +834,21 @@ export default function OrderSheetTable({
             </button>
           </div>
 
-          {/* Nút đảo đơn và menu giữa Ca Sáng và Ca Chiều */}
+          {/* Nút đảo ca hoặc chuyển đơn và menu sang ngày/ca khác */}
           <button
             type="button"
             onClick={handleOpenSwapDialog}
-            disabled={!isAdmin || !canSwapSessions || isSwappingSessions}
-            aria-label="Đảo đơn và menu giữa Ca Sáng và Ca Chiều"
+            disabled={!isAdmin || !canTransferSessions || isSwappingSessions}
+            aria-label="Đảo ca hoặc chuyển đơn và menu sang ngày/ca khác"
             title={
               !isAdmin
-                ? "Chỉ tài khoản Admin mới có quyền đảo đơn và menu"
-                : !canSwapSessions
-                  ? "Chưa có đơn hoặc menu khác nhau để đảo"
-                  : "Đảo đơn và menu (Sáng ↔ Chiều)"
+                ? "Chỉ tài khoản Admin mới có quyền đảo hoặc chuyển đơn và menu"
+                : !canTransferSessions
+                  ? "Chưa có đơn hoặc menu để đảo/chuyển"
+                  : "Đảo ca (Sáng ↔ Chiều) hoặc chuyển sang ngày/ca khác"
             }
             className={`self-stretch shrink-0 flex items-center justify-center px-1.5 rounded-xl border shadow-xs transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 ${
-              !isAdmin || !canSwapSessions || isSwappingSessions
+              !isAdmin || !canTransferSessions || isSwappingSessions
                 ? "bg-slate-100 border-slate-200 text-slate-300 cursor-not-allowed"
                 : "bg-white border-slate-300/80 text-slate-700 hover:text-orange-600 hover:border-orange-300 hover:bg-orange-50/70"
             }`}
@@ -1177,7 +1274,7 @@ export default function OrderSheetTable({
                               ? () => toggleRowDelivered(order.id)
                               : openLoginModal
                           }
-                          disabled={!isAdmin}
+                          disabled={!isAdmin || isDelivered}
                           aria-pressed={isDelivered}
                           aria-label={
                             isDelivered
@@ -1369,17 +1466,39 @@ export default function OrderSheetTable({
       )}
       <SwapSessionsDialog
         dialogRef={swapDialogRef}
+        openNonce={swapDialogOpenNonce}
         dateStr={selectedDate}
+        currentSession={selectedSession}
         morningOrderCount={morningOrders.length}
         afternoonOrderCount={afternoonOrders.length}
         morningDishCount={morningDishes.length}
         afternoonDishCount={afternoonDishes.length}
-        onConfirm={handleConfirmSwapSessions}
+        canSwapSameDay={canSwapSameDay}
+        allDailySheets={allDailySheets}
+        dishes={dishes}
+        onConfirmSwap={handleConfirmSwapSessions}
+        onConfirmMove={handleConfirmMoveSession}
       />
       <PaymentBillModal
         order={paymentOrder}
         dishes={dishes}
         isAdmin={isAdmin}
+        availableOrdersToMerge={availableOrdersToMerge}
+        onMergeWithOrders={
+          paymentOrder
+            ? (selectedOrders) => {
+                const targets = [
+                  { date: selectedDate, orderId: paymentOrder.id },
+                  ...selectedOrders.map((o) => ({
+                    date: o.date,
+                    orderId: o.id,
+                  })),
+                ];
+                setPaymentOrderId(null);
+                setMergedBillTargets(targets);
+              }
+            : undefined
+        }
         onClose={() => setPaymentOrderId(null)}
         onConfirmCash={confirmCashPayment}
         onUpdateDiscount={(orderId, discountAmount) =>
@@ -1388,6 +1507,30 @@ export default function OrderSheetTable({
         onUpdateShipping={(orderId, shippingAmount) =>
           updateOrderRow(orderId, { shippingAmount })
         }
+      />
+      <MergedPaymentBillModal
+        orders={activeMergedBillOrders}
+        availableOrdersToAdd={availableOrdersToAddToMerged}
+        dishes={dishes}
+        isAdmin={isAdmin}
+        onClose={() => setMergedBillTargets(null)}
+        onMarkOrdersPaid={handleMarkMergedOrdersPaid}
+        onAddOrders={(addedOrders) => {
+          setMergedBillTargets((prev) => {
+            const base = prev || [];
+            const seen = new Set(base.map((t) => t.orderId));
+            const appended = addedOrders
+              .filter((o) => !seen.has(o.id))
+              .map((o) => ({ date: o.date, orderId: o.id }));
+            return [...base, ...appended];
+          });
+        }}
+        onRemoveOrder={(orderId) => {
+          setMergedBillTargets((prev) => {
+            if (!prev || prev.length <= 1) return prev;
+            return prev.filter((t) => t.orderId !== orderId);
+          });
+        }}
       />
     </div>
   );

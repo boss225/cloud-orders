@@ -14,11 +14,15 @@ import {
 import { Dish, OrderRow } from "@/types";
 import { formatQuantity, roundQuantity } from "@/lib/utils";
 import { getVietQrUrl, rasterizeQrToPngDataUrl } from "@/lib/payment";
+import { MergeableOrderItem } from "@/lib/mergedBill";
+import MergeOrderSearchPicker from "./MergeOrderSearchPicker";
 
 interface Props {
   order: OrderRow | null;
   dishes: Dish[];
   isAdmin: boolean;
+  availableOrdersToMerge?: MergeableOrderItem[];
+  onMergeWithOrders?: (selectedOrders: MergeableOrderItem[]) => void;
   onClose: () => void;
   onConfirmCash: (orderId: string) => void;
   onUpdateDiscount: (orderId: string, discountAmount: number) => void;
@@ -31,6 +35,8 @@ export default function PaymentBillModal({
   order,
   dishes,
   isAdmin,
+  availableOrdersToMerge,
+  onMergeWithOrders,
   onClose,
   onConfirmCash,
   onUpdateDiscount,
@@ -414,6 +420,24 @@ export default function PaymentBillModal({
           </button>
         </header>
         <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+          {!order.isPaid &&
+            order.isDelivered &&
+            isAdmin &&
+            availableOrdersToMerge &&
+            availableOrdersToMerge.length > 0 &&
+            onMergeWithOrders && (
+              <div className="mb-3">
+                <MergeOrderSearchPicker
+                  mode="start-merge"
+                  availableOrders={availableOrdersToMerge}
+                  referenceOrder={order}
+                  onConfirmMerge={(selectedOrders) => {
+                    flushDraftAdjustments();
+                    onMergeWithOrders(selectedOrders);
+                  }}
+                />
+              </div>
+            )}
           <div
             ref={billRef}
             data-bill-root=""

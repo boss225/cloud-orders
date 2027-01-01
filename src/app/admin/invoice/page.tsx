@@ -520,7 +520,6 @@ export default function InvoicePage() {
             title="Tải dữ liệu mới nhất trực tiếp từ Firebase"
           >
             <RotateCcw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span>{status.type === 'err' ? 'Tải lại' : 'Làm mới'}</span>
           </button>
 
           <button
@@ -534,10 +533,8 @@ export default function InvoicePage() {
             title="Copy đầy đủ thông tin API webhook POST"
           >
             {copiedApi ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedApi ? 'Đã copy!' : 'Copy API'}</span>
           </button>
 
-          <PushNotificationButton variant="invoice" />
         </div>
       </div>
 

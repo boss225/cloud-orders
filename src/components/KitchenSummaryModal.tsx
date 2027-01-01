@@ -10,7 +10,7 @@ import {
   formatQuantity,
   calculateOrderTotal,
 } from '@/lib/utils';
-import { ChefHat, X, Sparkles, Sun, Moon, CalendarRange, Wallet, ArrowRight } from 'lucide-react';
+import { ChefHat, X, Sparkles, Sun, Moon, CalendarRange, Wallet, UtensilsCrossed } from 'lucide-react';
 import { MenuSession } from '@/types';
 
 interface Props {
@@ -265,21 +265,21 @@ export default function KitchenSummaryModal({ isOpen, onClose }: Props) {
 
         {/* Footer */}
         <div className="px-3.5 py-2.5 sm:px-6 sm:py-3.5 bg-slate-50/90 border-t border-slate-200/80 shrink-0 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-fluid-xs sm:text-sm font-bold transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
-          >
-            Đóng
-          </button>
           <Link
-            href="/admin/finance"
+            href="/admin/menu"
             onClick={onClose}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-fluid-xs sm:text-sm font-bold shadow-sm shadow-emerald-600/20 transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1"
           >
+            <UtensilsCrossed className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Menu</span>
+          </Link>
+          <Link
+            href="/admin/finance"
+            onClick={onClose}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-fluid-xs sm:text-sm font-bold shadow-sm shadow-orange-600/20 transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-1"
+          >
             <Wallet className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Xem Thu chi</span>
-            <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Thu chi</span>
           </Link>
         </div>
       </div>

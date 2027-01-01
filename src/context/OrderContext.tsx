@@ -5,7 +5,9 @@ import { DailySheet, Dish, OrderRow, MenuSession, PaymentMethod } from '@/types'
 import {
   MAX_ACTIVE_SALES_DAYS,
   DailySheetMutator,
+  MoveSessionParams,
   mutateDailySheetInFirestore,
+  moveSessionInFirestore,
   pushDishesToFirestore,
   subscribeDishes,
   subscribeDailySheet,
@@ -72,6 +74,7 @@ interface OrderContextType {
   toggleRowDelivered: (rowId: string) => void;
   confirmCashPayment: (rowId: string) => void;
   updateOrderInSheet: (dateStr: string, rowId: string, updates: Partial<OrderRow>) => Promise<void>;
+  deleteOrderInSheet: (dateStr: string, rowId: string) => Promise<void>;
   setOrderPaymentStatus: (dateStr: string, rowId: string, paymentMethod: PaymentMethod | null) => Promise<void>;
   setMultipleOrdersPaymentStatus: (
     targets: Array<{ date: string; rowId: string }>,
@@ -84,6 +87,7 @@ interface OrderContextType {
   setDailyMenuColumns: (dishIds: string[], session?: MenuSession) => Promise<void>;
   copyMenuSession: (from: MenuSession, to: MenuSession) => Promise<void>;
   swapSessions: () => Promise<void>;
+  moveSessionToTarget: (params: MoveSessionParams) => Promise<boolean>;
   deleteDailySheet: (dateStr: string) => Promise<void>;
   resetToPhotoData: () => void;
   refreshSalesDays: () => Promise<void>;
@@ -206,11 +210,16 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       setSelectedSession('afternoon');
     }
     if (typeof window !== 'undefined') {
-      const dateParam = new URLSearchParams(window.location.search).get('date');
+      const params = new URLSearchParams(window.location.search);
+      const dateParam = params.get('date');
       if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
         setSelectedDate(dateParam);
       } else {
         setSelectedDate(getTodayString());
+      }
+      const quickOrderParam = params.get('quickOrder');
+      if (quickOrderParam) {
+        setFocusedOrderId(quickOrderParam);
       }
     }
   }, []);
@@ -600,6 +609,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     const handleBankSync = (event: Event) => {
       const detail = (event as CustomEvent<BankSyncEventDetail>).detail;
       let targetDate: string | undefined;
+      let targetQuickOrderId: string | undefined;
       const rawUrl = detail?.payload?.url;
       if (rawUrl) {
         try {
@@ -608,12 +618,21 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
           if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
             targetDate = dateParam;
           }
+          const quickParam = parsed.searchParams.get('quickOrder');
+          if (quickParam) {
+            targetQuickOrderId = quickParam;
+          }
         } catch {
           // Ignore malformed URL
         }
       }
-      if (detail?.source === 'focus' && targetDate && targetDate !== selectedDateRef.current) {
-        setSelectedDate(targetDate);
+      if (detail?.source === 'focus') {
+        if (targetDate && targetDate !== selectedDateRef.current) {
+          setSelectedDate(targetDate);
+        }
+        if (targetQuickOrderId) {
+          setFocusedOrderId(targetQuickOrderId);
+        }
       }
       refreshSheetFromServer(targetDate || selectedDateRef.current, { force: true });
       if (targetDate && targetDate !== selectedDateRef.current) {
@@ -820,15 +839,15 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
     return selectedSession === 'afternoon' ? afternoonDishes : morningDishes;
   }, [selectedSession, morningDishes, afternoonDishes]);
 
-  // Orders được phân loại theo ca
+  // Orders được phân loại theo ca (chỉ tính đơn chính trong ngày; đơn ngoài hiển thị ở mục Đơn Ngoài)
   const morningOrders = React.useMemo(() => {
     if (!dailySheet?.orders) return [];
-    return dailySheet.orders.filter(o => (o.session || 'morning') === 'morning');
+    return dailySheet.orders.filter(o => !o.isQuickOrder && (o.session || 'morning') === 'morning');
   }, [dailySheet?.orders]);
 
   const afternoonOrders = React.useMemo(() => {
     if (!dailySheet?.orders) return [];
-    return dailySheet.orders.filter(o => o.session === 'afternoon');
+    return dailySheet.orders.filter(o => !o.isQuickOrder && o.session === 'afternoon');
   }, [dailySheet?.orders]);
 
   const sessionOrders = React.useMemo(() => {
@@ -875,6 +894,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         status: resolveOrderStatus(isPaid, isDelivered, data.status),
         hasCheckmark: isDelivered,
         isDelivered,
+        ...(data.isQuickOrder ? { isQuickOrder: true } : {}),
         ...(discountAmount > 0 ? { discountAmount } : {}),
         ...(shippingAmount > 0 ? { shippingAmount } : {}),
         ...(isPaid
@@ -1063,6 +1083,23 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       await enqueueSheetMutation(
         dateStr,
         buildUpdateOrderMutator(rowId, updates, dishMap, now),
+        { alertOnError: false, rethrow: true }
+      );
+    },
+    [enqueueSheetMutation]
+  );
+
+  // Xóa một đơn hàng ở bất kỳ ngày nào trong 60 ngày
+  const deleteOrderInSheet = useCallback(
+    async (dateStr: string, rowId: string) => {
+      await enqueueSheetMutation(
+        dateStr,
+        (sheet) => {
+          const orders = sheet.orders || [];
+          const newOrders = orders.filter((r) => r.id !== rowId);
+          if (newOrders.length === orders.length) return null;
+          return { ...sheet, orders: newOrders };
+        },
         { alertOnError: false, rethrow: true }
       );
     },
@@ -1377,11 +1414,15 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       (sheet) => {
         const currentMorningIds = sheet.morningDishIds ?? sheet.dishIds ?? [];
         const currentAfternoonIds = sheet.afternoonDishIds ?? sheet.dishIds ?? [];
-        const swappedOrders: OrderRow[] = (sheet.orders || []).map((row) => ({
-          ...row,
-          session: (row.session || 'morning') === 'morning' ? 'afternoon' : 'morning',
-          updatedAt: now,
-        }));
+        const swappedOrders: OrderRow[] = (sheet.orders || []).map((row) =>
+          row.isQuickOrder
+            ? row
+            : {
+                ...row,
+                session: (row.session || 'morning') === 'morning' ? 'afternoon' : 'morning',
+                updatedAt: now,
+              }
+        );
         return {
           ...sheet,
           morningDishIds: [...currentAfternoonIds],
@@ -1394,6 +1435,79 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       { optimistic: false }
     );
   }, [enqueueSheetMutation]);
+
+  // Chuyển toàn bộ đơn chính và menu của 1 ca sang ngày/ca đích (ghi đè lên đơn & menu hiện có ở ca đích)
+  const moveSessionToTarget = useCallback(
+    async (params: MoveSessionParams): Promise<boolean> => {
+      const { sourceDate, sourceSession, targetDate, targetSession } = params;
+      if (sourceDate === targetDate && sourceSession === targetSession) {
+        return false;
+      }
+
+      const isSameDate = sourceDate === targetDate;
+      const prevSourceTask = sheetWriteQueueRef.current.get(sourceDate) || Promise.resolve();
+      const prevTargetTask = isSameDate
+        ? Promise.resolve()
+        : sheetWriteQueueRef.current.get(targetDate) || Promise.resolve();
+
+      let moved = false;
+      const runTask = Promise.all([
+        prevSourceTask.catch(() => {}),
+        prevTargetTask.catch(() => {}),
+      ]).then(async () => {
+        try {
+          const outcome = await moveSessionInFirestore(params, dishesRef.current);
+          const applyOutcome = (res: { date: string; deleted: boolean; sheet: DailySheet }) => {
+            const cleaned = stripSampleOrders(res.sheet);
+            if (res.deleted) {
+              recentlyCommittedAtRef.current.delete(res.date);
+              serverSheetsByDateRef.current.delete(res.date);
+            } else {
+              if (outcome.changed) {
+                recentlyCommittedAtRef.current.set(res.date, Date.now());
+              }
+              serverSheetsByDateRef.current.set(res.date, cleaned);
+            }
+            syncProjectedDateToState(res.date, { updateSelectedEvenIfMissing: true });
+          };
+
+          if (isSameDate) {
+            applyOutcome(outcome.target);
+          } else {
+            applyOutcome(outcome.source);
+            applyOutcome(outcome.target);
+          }
+
+          if (outcome.changed) {
+            moved = true;
+            setSelectedDate(targetDate);
+            setSelectedSession(targetSession);
+          }
+        } catch (err) {
+          console.error(
+            `[Firebase] Chuyển ca (${sourceDate}/${sourceSession} -> ${targetDate}/${targetSession}) thất bại:`,
+            err
+          );
+          void refreshSheetFromServer(sourceDate, { force: true });
+          if (!isSameDate) {
+            void refreshSheetFromServer(targetDate, { force: true });
+          }
+          alert(
+            'Không chuyển được đơn và menu lên Firebase (mạng yếu hoặc mất kết nối). Dữ liệu đã được đồng bộ lại từ máy chủ, vui lòng kiểm tra và thử lại.'
+          );
+        }
+      });
+
+      sheetWriteQueueRef.current.set(sourceDate, runTask);
+      if (!isSameDate) {
+        sheetWriteQueueRef.current.set(targetDate, runTask);
+      }
+
+      await runTask;
+      return moved;
+    },
+    [syncProjectedDateToState, refreshSheetFromServer]
+  );
 
   const deleteDailySheet = useCallback(
     async (dateStr: string) => {
@@ -1469,6 +1583,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         toggleRowDelivered,
         confirmCashPayment,
         updateOrderInSheet,
+        deleteOrderInSheet,
         setOrderPaymentStatus,
         setMultipleOrdersPaymentStatus,
         addOrUpdateDish,
@@ -1477,6 +1592,7 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
         setDailyMenuColumns,
         copyMenuSession,
         swapSessions,
+        moveSessionToTarget,
         deleteDailySheet,
         resetToPhotoData,
         refreshSalesDays,

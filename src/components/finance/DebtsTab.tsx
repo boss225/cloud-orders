@@ -13,10 +13,15 @@ import {
   Archive,
   Download,
   ChevronRight,
+  ChevronDown,
   Loader2,
+  Layers,
+  Users,
+  List,
 } from 'lucide-react';
 import { PaymentMethod } from '@/types';
 import { getTodayString } from '@/lib/utils';
+import { getCustomerGroupKey } from '@/lib/mergedBill';
 import { FinanceOrderEntry } from './OverviewTab';
 import {
   downloadCsv,
@@ -46,6 +51,7 @@ interface Props {
   onBulkSetOrdersPaid: (entries: FinanceOrderEntry[], method: PaymentMethod) => Promise<void>;
   onSelectAllTimePeriod?: () => void;
   onOpenBill: (entry: FinanceOrderEntry) => void;
+  onOpenMergedBill: (entries: FinanceOrderEntry[]) => void;
 }
 
 export default function DebtsTab({
@@ -65,8 +71,11 @@ export default function DebtsTab({
   onBulkSetOrdersPaid,
   onSelectAllTimePeriod,
   onOpenBill,
+  onOpenMergedBill,
 }: Props) {
   const [subTab, setSubTab] = useState<'unpaid' | 'undelivered' | 'paid'>('unpaid');
+  const [unpaidViewMode, setUnpaidViewMode] = useState<'orders' | 'customers'>('orders');
+  const [expandedCustomerKeys, setExpandedCustomerKeys] = useState<Set<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'amount_desc'>('date_desc');
@@ -163,6 +172,86 @@ export default function DebtsTab({
     if (subTab !== 'unpaid') return [];
     return filteredList.filter((e) => !e.isPaid && e.isDelivered);
   }, [subTab, filteredList]);
+
+  // Gom nhóm đơn đã giao chưa trả theo từng khách hàng cho chế độ "Theo khách"
+  const customerDebtGroups = useMemo(() => {
+    if (subTab !== 'unpaid' || unpaidViewMode !== 'customers') return [];
+    const map = new Map<
+      string,
+      {
+        key: string;
+        roomOrAddress: string;
+        customerName: string;
+        deliveredEntries: FinanceOrderEntry[];
+        undeliveredCount: number;
+        totalDeliveredAmount: number;
+        earliestDate: string;
+        latestDate: string;
+      }
+    >();
+
+    for (const entry of filteredList) {
+      const key = getCustomerGroupKey(entry.customerName, entry.roomOrAddress, entry.id);
+      let group = map.get(key);
+      if (!group) {
+        group = {
+          key,
+          roomOrAddress: entry.roomOrAddress?.trim() || '',
+          customerName: entry.customerName?.trim() || '',
+          deliveredEntries: [],
+          undeliveredCount: 0,
+          totalDeliveredAmount: 0,
+          earliestDate: entry.date,
+          latestDate: entry.date,
+        };
+        map.set(key, group);
+      }
+      if (!group.roomOrAddress && entry.roomOrAddress?.trim()) {
+        group.roomOrAddress = entry.roomOrAddress.trim();
+      }
+      if (!group.customerName && entry.customerName?.trim()) {
+        group.customerName = entry.customerName.trim();
+      }
+
+      if (entry.isDelivered && !entry.isPaid) {
+        group.deliveredEntries.push(entry);
+        group.totalDeliveredAmount += entry.totalAmount;
+        if (entry.date < group.earliestDate) group.earliestDate = entry.date;
+        if (entry.date > group.latestDate) group.latestDate = entry.date;
+      } else if (!entry.isDelivered && !entry.isPaid) {
+        group.undeliveredCount += 1;
+      }
+    }
+
+    const groups = Array.from(map.values()).filter((g) => g.deliveredEntries.length > 0);
+    for (const g of groups) {
+      g.deliveredEntries.sort((a, b) => b.date.localeCompare(a.date) || b.stt - a.stt);
+      g.earliestDate = g.deliveredEntries[g.deliveredEntries.length - 1]?.date || g.earliestDate;
+      g.latestDate = g.deliveredEntries[0]?.date || g.latestDate;
+    }
+
+    return groups.sort((a, b) => {
+      if (sortBy === 'amount_desc') {
+        return b.totalDeliveredAmount - a.totalDeliveredAmount || b.latestDate.localeCompare(a.latestDate);
+      }
+      if (sortBy === 'date_asc') {
+        return a.earliestDate.localeCompare(b.earliestDate) || b.deliveredEntries.length - a.deliveredEntries.length;
+      }
+      // Mặc định: ưu tiên khách có >= 2 đơn lên trên để gộp bill nhanh
+      const multiDiff = Number(b.deliveredEntries.length >= 2) - Number(a.deliveredEntries.length >= 2);
+      if (multiDiff !== 0) return multiDiff;
+      return b.deliveredEntries.length - a.deliveredEntries.length || b.totalDeliveredAmount - a.totalDeliveredAmount;
+    });
+  }, [subTab, unpaidViewMode, filteredList, sortBy]);
+
+  const toggleCustomerExpand = (key: string) => {
+    setExpandedCustomerKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   // Only operate on currently visible selectable unpaid orders so hidden/undelivered rows are never affected
   const selectedEntries = useMemo(() => {
@@ -434,6 +523,41 @@ export default function DebtsTab({
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
+              {subTab === 'unpaid' && (
+                <div
+                  className="inline-flex h-8 bg-slate-100 p-0.5 rounded-lg border border-slate-200/70"
+                  role="group"
+                  aria-label="Chế độ xem đơn nợ"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setUnpaidViewMode('orders')}
+                    title="Xem danh sách từng đơn"
+                    className={`px-1.5 sm:px-2 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition touch-manipulation ${
+                      unpaidViewMode === 'orders'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <List className="w-3 h-3 shrink-0" />
+                    <span className="hidden sm:inline">Đơn</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUnpaidViewMode('customers')}
+                    title="Gom nhóm theo từng khách hàng để tạo Bill gộp QR"
+                    className={`px-1.5 sm:px-2 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition touch-manipulation ${
+                      unpaidViewMode === 'customers'
+                        ? 'bg-white text-orange-700 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <Users className="w-3 h-3 shrink-0" />
+                    <span>Khách</span>
+                  </button>
+                </div>
+              )}
+
               {subTab === 'paid' && (
                 <select
                   value={paidMethodFilter}
@@ -477,8 +601,8 @@ export default function DebtsTab({
           </div>
         </div>
 
-        {/* Sticky Bulk Selection & Quick Collect Bar (Unpaid sub-tab, delivered orders only) */}
-        {subTab === 'unpaid' && selectableVisibleEntries.length > 0 && (
+        {/* Sticky Bulk Selection & Quick Collect Bar (Unpaid sub-tab, orders mode, delivered orders only) */}
+        {subTab === 'unpaid' && unpaidViewMode === 'orders' && selectableVisibleEntries.length > 0 && (
           <div
             className={`sticky top-[88px] sm:top-[56px] z-20 px-2.5 sm:px-3 py-1 sm:py-1.5 border-b flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 transition-colors ${
               selectedEntries.length > 0
@@ -530,7 +654,23 @@ export default function DebtsTab({
             </div>
 
             {selectedEntries.length > 0 ? (
-              <div className="w-full sm:w-auto grid grid-cols-2 sm:flex items-center gap-1.5">
+              <div
+                className={`w-full sm:w-auto grid ${
+                  selectedEntries.length >= 2 ? 'grid-cols-3' : 'grid-cols-2'
+                } sm:flex items-center gap-1.5`}
+              >
+                {selectedEntries.length >= 2 && (
+                  <button
+                    type="button"
+                    disabled={isBulkBusy}
+                    onClick={() => onOpenMergedBill(selectedEntries)}
+                    className="h-7 px-2.5 rounded-lg bg-orange-600 hover:bg-orange-700 active:scale-[0.98] disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 shadow-2xs transition touch-manipulation whitespace-nowrap"
+                    title="Tổng hợp các đơn đã chọn thành 1 Bill QR duy nhất"
+                  >
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    <span>Gộp QR ({selectedEntries.length})</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={isBulkBusy}
@@ -560,7 +700,7 @@ export default function DebtsTab({
               </div>
             ) : (
               <span className="hidden sm:inline text-[11px] font-medium text-slate-400">
-                Tick nhiều đơn (hoặc Shift+Click) để thu nhanh
+                Tick nhiều đơn (hoặc Shift+Click) để thu nhanh hoặc Gộp Bill QR
               </span>
             )}
           </div>
@@ -573,8 +713,195 @@ export default function DebtsTab({
           </div>
         )}
 
-        {/* Compact High-Density Orders List (2-line on mobile & desktop!) */}
-        {filteredList.length === 0 ? (
+        {/* Grouped by Customer View (Unpaid sub-tab -> Theo khách, delivered orders only) */}
+        {subTab === 'unpaid' && unpaidViewMode === 'customers' ? (
+          customerDebtGroups.length === 0 ? (
+            <div className="py-10 px-4 text-center space-y-2">
+              <div className="text-xs text-slate-400">
+                Không có khách hàng nào có đơn đã giao chưa trả trong{' '}
+                {isAllTime ? 'toàn thời gian' : periodLabel} 🎉
+              </div>
+              {hasOtherPeriodUnpaid && onSelectAllTimePeriod && !searchQuery.trim() && (
+                <button
+                  type="button"
+                  onClick={onSelectAllTimePeriod}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition touch-manipulation"
+                >
+                  <span>Xem {allTimeUnpaidCount} đơn nợ ở các kỳ khác</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {customerDebtGroups.map((group) => {
+                const isExpanded = expandedCustomerKeys.has(group.key);
+                const count = group.deliveredEntries.length;
+                const isMulti = count >= 2;
+                const displayTitle =
+                  [group.roomOrAddress, group.customerName].filter(Boolean).join(' · ') ||
+                  `Khách (${count} đơn)`;
+                const dateRangeText =
+                  group.earliestDate === group.latestDate
+                    ? formatShortDateDM(group.latestDate)
+                    : `${formatShortDateDM(group.earliestDate)} – ${formatShortDateDM(group.latestDate)}`;
+
+                return (
+                  <div key={group.key} className="bg-white">
+                    <div className="px-2.5 py-2 sm:px-3.5 sm:py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50/70 transition-colors">
+                      {/* Left: Expandable customer info */}
+                      <button
+                        type="button"
+                        onClick={() => toggleCustomerExpand(group.key)}
+                        className="flex items-start sm:items-center gap-2 min-w-0 flex-1 text-left touch-manipulation"
+                      >
+                        <span className="mt-0.5 sm:mt-0 w-5 h-5 rounded-md bg-slate-100 text-slate-500 flex items-center justify-center shrink-0">
+                          {isExpanded ? (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                              <span className="text-[13px] sm:text-sm font-extrabold text-slate-900 truncate max-w-[165px] sm:max-w-[280px]">
+                                {displayTitle}
+                              </span>
+                              <span
+                                className={`px-1.5 py-[1px] rounded-full text-[10px] font-black tabular-nums whitespace-nowrap ${
+                                  isMulti
+                                    ? 'bg-orange-100 text-orange-800'
+                                    : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {count} đơn
+                              </span>
+                              <span className="text-[10px] font-semibold text-slate-500 tabular-nums whitespace-nowrap">
+                                {dateRangeText}
+                              </span>
+                              {group.undeliveredCount > 0 && (
+                                <span
+                                  className="px-1.5 py-[1px] rounded bg-slate-100 text-slate-500 text-[10px] font-semibold whitespace-nowrap"
+                                  title="Đơn chưa giao không được gộp vào bill"
+                                >
+                                  +{group.undeliveredCount} chưa giao
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Mobile total amount */}
+                            <span className="sm:hidden text-[13px] font-black text-amber-600 tabular-nums shrink-0">
+                              {formatVnd(group.totalDeliveredAmount)}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+
+                      {/* Right: Desktop total + Actions */}
+                      <div className="flex items-center justify-end gap-1.5 sm:gap-2 pl-7 sm:pl-0 shrink-0">
+                        <span className="hidden sm:inline text-sm font-black text-amber-600 tabular-nums min-w-[88px] text-right">
+                          {formatVnd(group.totalDeliveredAmount)}
+                        </span>
+
+                        {isMulti ? (
+                          <button
+                            type="button"
+                            disabled={isBulkBusy}
+                            onClick={() => onOpenMergedBill(group.deliveredEntries)}
+                            className="h-7 px-2.5 rounded-lg bg-orange-600 hover:bg-orange-700 active:scale-[0.97] disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 shadow-2xs transition touch-manipulation whitespace-nowrap"
+                            title={`Gộp ${count} đơn đã giao của khách thành 1 Bill QR`}
+                          >
+                            <Layers className="w-3.5 h-3.5 shrink-0" />
+                            <span>Bill gộp QR</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onOpenBill(group.deliveredEntries[0])}
+                            className="h-7 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition touch-manipulation whitespace-nowrap"
+                            title="Mở Bill QR"
+                          >
+                            <QrCode className="w-3.5 h-3.5 shrink-0" />
+                            <span>Bill QR</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={isBulkBusy}
+                          onClick={() => onBulkSetOrdersPaid(group.deliveredEntries, 'cash')}
+                          className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.97] disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition touch-manipulation whitespace-nowrap"
+                          title={`Đánh dấu đã thu tiền mặt ${count} đơn`}
+                        >
+                          <Banknote className="hidden sm:inline w-3.5 h-3.5" />
+                          <span>TM</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBulkBusy}
+                          onClick={() => onBulkSetOrdersPaid(group.deliveredEntries, 'bank_transfer')}
+                          className="h-7 px-2 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-[0.97] disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition touch-manipulation whitespace-nowrap"
+                          title={`Đánh dấu đã nhận chuyển khoản ${count} đơn`}
+                        >
+                          <CreditCard className="hidden sm:inline w-3.5 h-3.5" />
+                          <span>CK</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Expanded individual orders under this customer */}
+                    {isExpanded && (
+                      <div className="bg-slate-50/70 border-t border-slate-100 divide-y divide-slate-100/90 pl-7 sm:pl-10 pr-2.5 sm:pr-3.5">
+                        {group.deliveredEntries.map((entry) => (
+                          <div
+                            key={`${entry.source}-${entry.id}`}
+                            className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-slate-700 tabular-nums">
+                                  {formatShortDateDMY(entry.date)} ·{' '}
+                                  {entry.session === 'afternoon' ? '🌙 Chiều' : '☀️ Sáng'}
+                                </span>
+                                {entry.source === 'archived' && (
+                                  <span className="inline-flex items-center gap-0.5 px-1 py-[1px] rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
+                                    <Archive className="w-2.5 h-2.5" />
+                                    &gt;60d
+                                  </span>
+                                )}
+                              </div>
+                              <p
+                                className="text-[11px] text-slate-500 truncate"
+                                title={entry.itemsSummary || 'Không có món'}
+                              >
+                                {entry.itemsSummary || 'Không có món'}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="font-extrabold text-slate-800 tabular-nums">
+                                {formatVnd(entry.totalAmount)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onOpenBill(entry)}
+                                className="h-6 w-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 flex items-center justify-center transition"
+                                title="Mở hóa đơn lẻ của đơn này"
+                                aria-label="Mở hóa đơn lẻ"
+                              >
+                                <QrCode className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : filteredList.length === 0 ? (
           <div className="py-10 px-4 text-center space-y-2">
             <div className="text-xs text-slate-400">
               {subTab === 'unpaid'

@@ -58,6 +58,14 @@ import {
   roundQuantity,
 } from '@/lib/utils';
 import PaymentBillModal from '@/components/PaymentBillModal';
+import MergedPaymentBillModal from '@/components/MergedPaymentBillModal';
+import { markMergedBillPaymentInFirestore } from '@/lib/firestoreSync';
+import {
+  archivedDebtToMergeableItem,
+  getAllDeliveredUnpaidOrders,
+  MergeableOrderItem,
+  sheetOrderToMergeableItem,
+} from '@/lib/mergedBill';
 import OverviewTab, { FinanceOrderEntry } from '@/components/finance/OverviewTab';
 import ExpensesTab from '@/components/finance/ExpensesTab';
 import DebtsTab from '@/components/finance/DebtsTab';
@@ -159,6 +167,9 @@ export default function FinancePage() {
   const [editingExpense, setEditingExpense] = useState<ExpenseRecord | null>(null);
   const [isCatManagerOpen, setIsCatManagerOpen] = useState(false);
   const [billTarget, setBillTarget] = useState<{ date: string; orderId: string } | null>(null);
+  const [mergedBillTargets, setMergedBillTargets] = useState<
+    Array<{ source: 'sheet' | 'archived'; date: string; orderId: string }> | null
+  >(null);
   const [selectedArchivedDebt, setSelectedArchivedDebt] = useState<ArchivedDebt | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [isBulkBusy, setIsBulkBusy] = useState(false);
@@ -701,6 +712,55 @@ export default function FinancePage() {
     return sheet?.orders.find((o) => o.id === billTarget.orderId) || null;
   }, [billTarget, allDailySheets]);
 
+  // Live resolution of orders currently displayed in MergedPaymentBillModal (updates realtime on bank webhook)
+  const activeMergedBillOrders = useMemo<MergeableOrderItem[]>(() => {
+    if (!mergedBillTargets || mergedBillTargets.length === 0) return [];
+    const dishMap = new Map(dishes.map((d) => [d.id, d]));
+    const sheetByDate = new Map(allDailySheets.map((s) => [s.date, s]));
+    const archivedById = new Map<string, ArchivedDebt>();
+    for (const d of unpaidArchivedDebts) archivedById.set(d.id, d);
+    for (const d of paidArchivedDebts) archivedById.set(d.id, d);
+
+    const list: MergeableOrderItem[] = [];
+    for (const target of mergedBillTargets) {
+      const sheet = sheetByDate.get(target.date);
+      const sheetOrder = sheet?.orders.find((o) => o.id === target.orderId);
+      if (sheetOrder) {
+        list.push(sheetOrderToMergeableItem(target.date, sheetOrder, dishMap));
+        continue;
+      }
+      const debt = archivedById.get(target.orderId);
+      if (debt) {
+        list.push(archivedDebtToMergeableItem(debt));
+      }
+    }
+    return list;
+  }, [mergedBillTargets, dishes, allDailySheets, unpaidArchivedDebts, paidArchivedDebts]);
+
+  // Toàn bộ đơn đã giao chưa trả khác để tìm & gộp thêm ngay trong MergedPaymentBillModal
+  const availableOrdersToAddToMerged = useMemo<MergeableOrderItem[]>(() => {
+    if (activeMergedBillOrders.length === 0) return [];
+    return getAllDeliveredUnpaidOrders({
+      allDailySheets,
+      dishes,
+      unpaidArchivedDebts,
+      excludeOrderIds: activeMergedBillOrders.map((o) => o.id),
+    });
+  }, [activeMergedBillOrders, allDailySheets, dishes, unpaidArchivedDebts]);
+
+  // Toàn bộ đơn đã giao chưa trả khác để tìm & gộp khi đang xem 1 bill lẻ ở Finance
+  const availableOrdersForSingleBill = useMemo<MergeableOrderItem[]>(() => {
+    if (!billTarget || !activeBillOrder || activeBillOrder.isPaid || !activeBillOrder.isDelivered) {
+      return [];
+    }
+    return getAllDeliveredUnpaidOrders({
+      allDailySheets,
+      dishes,
+      unpaidArchivedDebts,
+      excludeOrderIds: [activeBillOrder.id],
+    });
+  }, [billTarget, activeBillOrder, allDailySheets, dishes, unpaidArchivedDebts]);
+
   // Handlers
   const handleCreateCategory = useCallback(
     async (name: string, color: string): Promise<ExpenseCategoryItem> => {
@@ -856,6 +916,70 @@ export default function FinancePage() {
       }
     },
     [unpaidArchivedDebts, paidArchivedDebts]
+  );
+
+  const handleOpenMergedBill = useCallback((entries: FinanceOrderEntry[]) => {
+    const eligible = entries.filter((e) => !e.isPaid && e.isDelivered);
+    if (eligible.length === 0) return;
+    setMergedBillTargets(
+      eligible.map((e) => ({
+        source: e.source,
+        date: e.date,
+        orderId: e.id,
+      }))
+    );
+  }, []);
+
+  const handleMarkMergedOrdersPaid = useCallback(
+    async (
+      targetOrders: MergeableOrderItem[],
+      method: PaymentMethod | null,
+      paymentCode: string
+    ) => {
+      if (targetOrders.length === 0) return;
+      const entries: FinanceOrderEntry[] = targetOrders.map((o) => ({
+        id: o.id,
+        source: o.source,
+        date: o.date,
+        session: o.session,
+        stt: o.stt,
+        customerName: o.customerName,
+        roomOrAddress: o.roomOrAddress,
+        phone: o.phone,
+        itemsSummary: '',
+        totalAmount: o.totalAmount,
+        isPaid: o.isPaid,
+        isDelivered: o.isDelivered,
+        paymentMethod: o.paymentMethod,
+        paidAt: o.paidAt,
+        createdAt: o.createdAt,
+      }));
+      const totalAmount = targetOrders.reduce((s, o) => s + o.totalAmount, 0);
+      await applyBulkOrderPayment(entries, method);
+      void markMergedBillPaymentInFirestore(paymentCode, method).catch((err) =>
+        console.warn('[MergedBill] Cập nhật trạng thái bill gộp lỗi:', err)
+      );
+
+      if (method === null) {
+        showToast(`Đã hoàn tác ${entries.length} đơn trong bill gộp về Chưa trả`);
+      } else {
+        const label = method === 'bank_transfer' ? 'CK' : 'TM';
+        showToast(`Đã thu ${label} bill gộp ${entries.length} đơn (${formatVnd(totalAmount)})`, {
+          undoLabel: 'Hoàn tác',
+          onUndo: async () => {
+            try {
+              await applyBulkOrderPayment(entries, null);
+              void markMergedBillPaymentInFirestore(paymentCode, null).catch(() => undefined);
+              showToast(`Đã hoàn tác ${entries.length} đơn về Chưa trả`);
+            } catch (err) {
+              console.error(err);
+              alert('Không thể hoàn tác hàng loạt. Vui lòng thử lại.');
+            }
+          },
+        });
+      }
+    },
+    [applyBulkOrderPayment, showToast]
   );
 
   const handleRebuildLedgers = useCallback(async () => {
@@ -1229,6 +1353,7 @@ export default function FinancePage() {
               onBulkSetOrdersPaid={handleBulkSetOrdersPaid}
               onSelectAllTimePeriod={() => selectPreset('all_time')}
               onOpenBill={handleOpenBill}
+              onOpenMergedBill={handleOpenMergedBill}
             />
           )}
 
@@ -1359,6 +1484,23 @@ export default function FinancePage() {
         order={activeBillOrder}
         dishes={dishes}
         isAdmin={isAdmin}
+        availableOrdersToMerge={availableOrdersForSingleBill}
+        onMergeWithOrders={
+          billTarget && activeBillOrder
+            ? (selectedOrders) => {
+                const targets = [
+                  { source: 'sheet' as const, date: billTarget.date, orderId: activeBillOrder.id },
+                  ...selectedOrders.map((o) => ({
+                    source: o.source,
+                    date: o.date,
+                    orderId: o.id,
+                  })),
+                ];
+                setBillTarget(null);
+                setMergedBillTargets(targets);
+              }
+            : undefined
+        }
         onClose={() => setBillTarget(null)}
         onConfirmCash={(orderId) => {
           if (!billTarget || !activeBillOrder) return;
@@ -1379,6 +1521,31 @@ export default function FinancePage() {
           updateOrderInSheet(billTarget.date, orderId, { shippingAmount }).catch(() =>
             alert('Không lưu được phí ship. Vui lòng kiểm tra mạng và thử lại.')
           );
+        }}
+      />
+
+      <MergedPaymentBillModal
+        orders={activeMergedBillOrders}
+        availableOrdersToAdd={availableOrdersToAddToMerged}
+        dishes={dishes}
+        isAdmin={isAdmin}
+        onClose={() => setMergedBillTargets(null)}
+        onMarkOrdersPaid={handleMarkMergedOrdersPaid}
+        onAddOrders={(addedOrders) => {
+          setMergedBillTargets((prev) => {
+            const base = prev || [];
+            const seen = new Set(base.map((t) => t.orderId));
+            const appended = addedOrders
+              .filter((e) => !seen.has(e.id))
+              .map((e) => ({ source: e.source, date: e.date, orderId: e.id }));
+            return [...base, ...appended];
+          });
+        }}
+        onRemoveOrder={(orderId) => {
+          setMergedBillTargets((prev) => {
+            if (!prev || prev.length <= 1) return prev;
+            return prev.filter((t) => t.orderId !== orderId);
+          });
         }}
       />
 

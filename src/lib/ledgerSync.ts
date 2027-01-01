@@ -591,11 +591,30 @@ export async function deleteExpenseAndSyncLedger(expense: ExpenseRecord): Promis
 
 // ===== 3. Daily & Monthly Ledgers (Race-free & Zero-Read Sales Merge) =====
 
+// Debounced + coalesced client-side sync: 10 lần bấm +1 liên tiếp chỉ tốn 1 lần ghi sổ cái duy nhất
+interface PendingLedgerSync {
+  sheet: DailySheet;
+  dishes?: Dish[];
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const pendingLedgerSyncs = new Map<string, PendingLedgerSync>();
+let flushListenersBound = false;
+
 export async function syncDailyLedgerFromSheet(
   sheet: DailySheet,
   dishes?: Dish[],
   options?: { markArchived?: boolean; archivedAt?: string }
 ): Promise<void> {
+  const pending = pendingLedgerSyncs.get(sheet.date);
+  if (pending) {
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      pending.timer = null;
+    }
+    pendingLedgerSyncs.delete(sheet.date);
+  }
+
   const { db } = getFirebaseInstance();
   if (!db) return;
 
@@ -649,16 +668,6 @@ export async function syncDailyLedgerFromSheet(
 
   await setDoc(ledgerRef, clean(payload), { mergeFields });
 }
-
-// Debounced + coalesced client-side sync: 10 lần bấm +1 liên tiếp chỉ tốn 1 lần ghi sổ cái duy nhất
-interface PendingLedgerSync {
-  sheet: DailySheet;
-  dishes?: Dish[];
-  timer: ReturnType<typeof setTimeout> | null;
-}
-
-const pendingLedgerSyncs = new Map<string, PendingLedgerSync>();
-let flushListenersBound = false;
 
 function flushPendingLedgerSyncs(): void {
   for (const [dateStr, entry] of Array.from(pendingLedgerSyncs.entries())) {

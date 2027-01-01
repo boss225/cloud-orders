@@ -98,9 +98,10 @@ export function generateKitchenSummary(
   const dishMap = new Map<string, Dish>();
   dishes.forEach(d => dishMap.set(d.id, d));
 
+  const regularOrders = (sheet.orders || []).filter(o => !o.isQuickOrder);
   const relevantOrders = session === 'all'
-    ? (sheet.orders || [])
-    : (sheet.orders || []).filter(o => (o.session || 'morning') === session);
+    ? regularOrders
+    : regularOrders.filter(o => (o.session || 'morning') === session);
 
   const relevantDishIds = session === 'morning'
     ? (sheet.morningDishIds ?? sheet.dishIds ?? [])

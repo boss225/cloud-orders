@@ -23,6 +23,8 @@ import {
   Sun,
   Moon,
   ReceiptText,
+  Search,
+  Zap,
 } from "lucide-react";
 import ApartmentPickerModal from "./ApartmentPickerModal";
 import PaymentBillModal from "./PaymentBillModal";
@@ -31,10 +33,23 @@ function createDraftOrderId(): string {
   return `row-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 }
 
+function normalizeSearchText(str?: string | null): string {
+  if (!str) return "";
+  return str
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .trim();
+}
+
 interface Props {
   isOpen: boolean;
   onClose: () => void;
   editingRow?: OrderRow | null;
+  editingDate?: string;
+  mode?: "regular" | "quick";
   onOrderCreated?: (order: OrderRow) => void;
 }
 
@@ -42,9 +57,12 @@ export default function OrderRowModal({
   isOpen,
   onClose,
   editingRow,
+  editingDate,
+  mode = "regular",
   onOrderCreated,
 }: Props) {
   const {
+    selectedDate,
     dailySheet,
     dishes,
     activeDishes,
@@ -52,8 +70,10 @@ export default function OrderRowModal({
     setSelectedSession,
     addOrderRow,
     updateOrderRow,
+    updateOrderInSheet,
   } = useOrder();
   const { isAdmin } = useAuth();
+  const isQuickMode = mode === "quick" || Boolean(editingRow?.isQuickOrder);
 
   const [session, setSession] = useState<MenuSession>(
     editingRow?.session || selectedSession,
@@ -75,6 +95,7 @@ export default function OrderRowModal({
   const [didToggleDelivered, setDidToggleDelivered] = useState(false);
   const [draftOrderId, setDraftOrderId] = useState<string>("");
   const [draftCreatedAt, setDraftCreatedAt] = useState<string>("");
+  const [dishSearch, setDishSearch] = useState("");
   const [isApartmentPickerOpen, setIsApartmentPickerOpen] = useState(false);
   const [isInvoiceOpen, setIsInvoiceOpen] = useState(false);
 
@@ -82,8 +103,11 @@ export default function OrderRowModal({
     if (!isOpen) {
       setIsInvoiceOpen(false);
       setIsApartmentPickerOpen(false);
+      setDishSearch("");
       return;
     }
+
+    setDishSearch("");
 
     if (editingRow) {
       setSession(editingRow.session || "morning");
@@ -130,8 +154,27 @@ export default function OrderRowModal({
     [dishes],
   );
 
-  // Danh sách món ăn tương ứng với ca được chọn trong modal
+  // Danh sách món ăn: ở chế độ đơn ngoài (quick) cho phép tìm & chọn toàn bộ danh mục món
   const modalDishes = React.useMemo(() => {
+    if (isQuickMode) {
+      const q = normalizeSearchText(dishSearch);
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+      const allSorted = [...(dishes || [])].sort((a, b) => {
+        const aSelected = (items[a.id] || 0) > 0 ? 1 : 0;
+        const bSelected = (items[b.id] || 0) > 0 ? 1 : 0;
+        if (aSelected !== bSelected) return bSelected - aSelected;
+        return (a.orderIndex ?? 9999) - (b.orderIndex ?? 9999);
+      });
+      if (tokens.length === 0) return allSorted;
+      return allSorted.filter((dish) => {
+        if ((items[dish.id] || 0) > 0) return true;
+        const hay = normalizeSearchText(
+          `${dish.shortName} ${dish.name} ${dish.category || ""} ${dish.description || ""} ${dish.price}`,
+        );
+        return tokens.every((tok) => hay.includes(tok));
+      });
+    }
+
     if (!dailySheet || !dishes || dishes.length === 0) return activeDishes;
     const ids =
       session === "afternoon"
@@ -140,7 +183,7 @@ export default function OrderRowModal({
     return ids
       .map((id) => dishesMap.get(id))
       .filter((d): d is Dish => Boolean(d));
-  }, [dailySheet, dishes, dishesMap, session, activeDishes]);
+  }, [isQuickMode, dishSearch, items, dailySheet, dishes, dishesMap, session, activeDishes]);
 
   const normalizedItems = React.useMemo(
     () => normalizeOrderItems(items),
@@ -312,6 +355,7 @@ export default function OrderRowModal({
       customerName: customerName.trim(),
       extraNote: extraNote.trim(),
       items: normalizedItems,
+      ...(isQuickMode ? { isQuickOrder: true } : {}),
       // Chỉ gửi isDelivered/hasCheckmark khi tạo mới hoặc người dùng chủ động đổi trong modal
       // để tránh ghi đè tích "Đã giao" từ thiết bị giao hàng trong lúc đang mở form sửa
       ...(!editingRow || didToggleDelivered
@@ -342,7 +386,13 @@ export default function OrderRowModal({
     };
 
     if (editingRow) {
-      updateOrderRow(editingRow.id, payload);
+      if (editingDate && editingDate !== selectedDate) {
+        void updateOrderInSheet(editingDate, editingRow.id, payload).catch(() =>
+          alert("Không lưu được thay đổi đơn hàng. Vui lòng thử lại."),
+        );
+      } else {
+        updateOrderRow(editingRow.id, payload);
+      }
     } else {
       const createdOrder = addOrderRow({
         ...payload,
@@ -350,7 +400,7 @@ export default function OrderRowModal({
         createdAt: draftCreatedAt || new Date().toISOString(),
       });
       if (createdOrder) {
-        if (createdOrder.session && createdOrder.session !== selectedSession) {
+        if (!isQuickMode && createdOrder.session && createdOrder.session !== selectedSession) {
           setSelectedSession(createdOrder.session);
         }
         onOrderCreated?.(createdOrder);
@@ -364,7 +414,9 @@ export default function OrderRowModal({
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-sm animate-fadeIn">
+      <div
+        className={`fixed inset-0 ${isQuickMode ? "z-[68]" : "z-50"} flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-sm animate-fadeIn`}
+      >
         <div
           className="relative w-full max-w-4xl bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[94dvh] sm:max-h-[90dvh]"
           onClick={(e) => e.stopPropagation()}
@@ -372,20 +424,32 @@ export default function OrderRowModal({
           {/* Header Cố Định */}
           <div
             className={`px-3.5 py-2.5 sm:px-5 sm:py-4 text-white flex items-center justify-between shadow-sm shrink-0 transition-colors ${
-              isMorning
-                ? "bg-gradient-to-r from-orange-500 to-amber-500"
-                : "bg-gradient-to-r from-indigo-600 to-violet-600"
+              isQuickMode
+                ? "bg-gradient-to-r from-emerald-600 to-teal-600"
+                : isMorning
+                  ? "bg-gradient-to-r from-orange-500 to-amber-500"
+                  : "bg-gradient-to-r from-indigo-600 to-violet-600"
             }`}
           >
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
               <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center font-black text-fluid-lg sm:text-xl shrink-0">
-                {isMorning ? "☀️" : "🌙"}
+                {isQuickMode ? (
+                  <Zap className="w-5 h-5" aria-hidden="true" />
+                ) : isMorning ? (
+                  "☀️"
+                ) : (
+                  "🌙"
+                )}
               </div>
               <div className="min-w-0">
                 <h3 className="text-fluid-lg font-black tracking-tight">
-                  {editingRow
-                    ? `Sửa Đơn #${editingRow.stt} (${isMorning ? "Sáng" : "Chiều"})`
-                    : `Tạo Đơn ${isMorning ? "Sáng" : "Chiều"}`}
+                  {isQuickMode
+                    ? editingRow
+                      ? `Sửa Đơn Nhanh #${editingRow.stt}`
+                      : "Tạo Đơn Nhanh"
+                    : editingRow
+                      ? `Sửa Đơn #${editingRow.stt} (${isMorning ? "Sáng" : "Chiều"})`
+                      : `Tạo Đơn ${isMorning ? "Sáng" : "Chiều"}`}
                 </h3>
                 <p className="text-fluid-xs text-white/85 font-medium flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                   <span>
@@ -417,38 +481,40 @@ export default function OrderRowModal({
           >
             {/* Scrollable Body */}
             <div className="p-2.5 sm:p-3 overflow-y-auto space-y-2.5 sm:space-y-4 text-fluid-sm flex-1">
-              {/* Shift Session Selector: Cho phép chọn đơn này thuộc Sáng hay Chiều */}
-              <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSession("morning")}
-                  className={`p-1.5 sm:p-2 rounded-xl font-black text-fluid-xs sm:text-sm transition flex items-center justify-center gap-1.5 sm:gap-2 ${
-                    isMorning
-                      ? "bg-amber-500 text-white shadow-sm ring-2 ring-amber-400/40"
-                      : "bg-white text-slate-700 hover:bg-slate-50 border border-slate-200"
-                  }`}
-                >
-                  <Sun
-                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isMorning ? "text-amber-100" : "text-amber-500"}`}
-                  />
-                  <span>Ca Sáng</span>
-                </button>
+              {/* Shift Session Selector: chỉ hiện ở chế độ tạo đơn chính trong ngày */}
+              {!isQuickMode && (
+                <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSession("morning")}
+                    className={`p-1.5 sm:p-2 rounded-xl font-black text-fluid-xs sm:text-sm transition flex items-center justify-center gap-1.5 sm:gap-2 ${
+                      isMorning
+                        ? "bg-amber-500 text-white shadow-sm ring-2 ring-amber-400/40"
+                        : "bg-white text-slate-700 hover:bg-slate-50 border border-slate-200"
+                    }`}
+                  >
+                    <Sun
+                      className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isMorning ? "text-amber-100" : "text-amber-500"}`}
+                    />
+                    <span>Ca Sáng</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setSession("afternoon")}
-                  className={`p-1.5 sm:p-2 rounded-xl font-black text-fluid-xs sm:text-sm transition flex items-center justify-center gap-1.5 sm:gap-2 ${
-                    !isMorning
-                      ? "bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-400/40"
-                      : "bg-white text-slate-700 hover:bg-slate-50 border border-slate-200"
-                  }`}
-                >
-                  <Moon
-                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${!isMorning ? "text-indigo-200" : "text-indigo-500"}`}
-                  />
-                  <span>Ca Chiều</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setSession("afternoon")}
+                    className={`p-1.5 sm:p-2 rounded-xl font-black text-fluid-xs sm:text-sm transition flex items-center justify-center gap-1.5 sm:gap-2 ${
+                      !isMorning
+                        ? "bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-400/40"
+                        : "bg-white text-slate-700 hover:bg-slate-50 border border-slate-200"
+                    }`}
+                  >
+                    <Moon
+                      className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${!isMorning ? "text-indigo-200" : "text-indigo-500"}`}
+                    />
+                    <span>Ca Chiều</span>
+                  </button>
+                </div>
+              )}
 
               {/* Address (REQUIRED) & Customer Name (OPTIONAL) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
@@ -507,134 +573,179 @@ export default function OrderRowModal({
 
               {/* Dish Grid Selector (Only Plus & Minus, Tap to +1) */}
               <div className="pt-0.5 sm:pt-1">
-                <div className="flex flex-wrap items-center justify-between gap-1 mb-1.5 sm:mb-2">
-                  <label className="text-fluid-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                <div className="flex items-center justify-between gap-2 mb-1.5 sm:mb-2">
+                  <label className="text-fluid-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5 shrink-0 whitespace-nowrap">
                     <span>
-                      CHỌN MÓN ĂN {isMorning ? "CA SÁNG" : "CA CHIỀU"}:
+                      {isQuickMode
+                        ? "CHỌN MÓN:"
+                        : `CHỌN MÓN ĂN ${isMorning ? "CA SÁNG" : "CA CHIỀU"}:`}
                     </span>
                   </label>
+
+                  {isQuickMode && (
+                    <div className="relative flex-1 min-w-0">
+                      <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={dishSearch}
+                        onChange={(e) => setDishSearch(e.target.value)}
+                        placeholder="Tìm tên món, viết tắt hoặc giá..."
+                        className="w-full pl-8 sm:pl-9 pr-7 sm:pr-8 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50/30 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200 text-fluid-xs sm:text-fluid-sm font-medium outline-none transition"
+                      />
+                      {dishSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setDishSearch("")}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700"
+                          aria-label="Xóa tìm kiếm món"
+                        >
+                          <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {modalDishes.length === 0 ? (
                   <div className="p-4 sm:p-6 text-center bg-slate-50 border border-dashed border-slate-300 rounded-2xl text-slate-500 text-fluid-xs">
-                    Chưa có món nào được bật cho Menu{" "}
-                    {isMorning ? "Sáng" : "Chiều"} ngày này. Bạn có thể vào
-                    trang Menu để bật món.
+                    {isQuickMode
+                      ? dishSearch.trim()
+                        ? `Không tìm thấy món nào khớp "${dishSearch.trim()}"`
+                        : "Chưa có món nào trong danh mục Menu."
+                      : `Chưa có món nào được bật cho Menu ${isMorning ? "Sáng" : "Chiều"} ngày này. Bạn có thể vào trang Menu để bật món.`}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 sm:gap-3">
-                    {modalDishes.map((dish) => {
-                      const qty = items[dish.id] || 0;
-                      const isSelected = qty > 0;
-                      const inputValue =
-                        rawQtyInputs[dish.id] !== undefined
-                          ? rawQtyInputs[dish.id]
-                          : qty > 0
-                            ? formatQuantity(qty)
-                            : "";
+                  <div
+                    className={
+                      isQuickMode || modalDishes.length > 8
+                        ? "max-h-[245px] sm:max-h-[290px] overflow-y-auto"
+                        : ""
+                    }
+                  >
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 sm:gap-2.5">
+                      {modalDishes.map((dish) => {
+                        const qty = items[dish.id] || 0;
+                        const isSelected = qty > 0;
+                        const inputValue =
+                          rawQtyInputs[dish.id] !== undefined
+                            ? rawQtyInputs[dish.id]
+                            : qty > 0
+                              ? formatQuantity(qty)
+                              : "";
 
-                      return (
-                        <div
-                          key={dish.id}
-                          onClick={() => handleQuickAdd(dish.id)}
-                          className={`relative p-2 sm:p-3 rounded-xl sm:rounded-2xl border-2 transition-all cursor-pointer select-none active:scale-[0.98] ${
-                            isSelected
-                              ? isMorning
-                                ? "bg-amber-50/90 border-orange-500 shadow-sm ring-1 ring-orange-400"
-                                : "bg-indigo-50/90 border-indigo-500 shadow-sm ring-1 ring-indigo-400"
-                              : "bg-white border-slate-200 hover:border-orange-300"
-                          }`}
-                        >
-                          {/* Top: Short Name & Editable Quantity Input */}
-                          <div className="flex items-start justify-between gap-1 sm:gap-1.5 mb-1 sm:mb-1.5">
-                            <div className="min-w-0">
-                              <span
-                                className={`text-fluid-xl font-black block tracking-tight ${
-                                  isSelected
-                                    ? isMorning
-                                      ? "text-red-700"
-                                      : "text-indigo-900"
-                                    : "text-slate-800"
-                                }`}
-                              >
-                                {dish.shortName}
-                              </span>
-                              <span className="text-fluid-2xs sm:text-xs text-slate-500 font-medium line-clamp-1">
-                                {dish.name}
-                              </span>
-                            </div>
-
-                            {/* Editable Float Quantity Input */}
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              name={`qty-${dish.id}`}
-                              aria-label={`Số lượng ${dish.name}`}
-                              autoComplete="off"
-                              autoCorrect="off"
-                              autoCapitalize="none"
-                              spellCheck={false}
-                              enterKeyHint="done"
-                              value={inputValue}
-                              placeholder="0"
-                              onClick={(e) => e.stopPropagation()}
-                              onFocus={(e) => e.target.select()}
-                              onChange={(e) =>
-                                handleQtyInputChange(dish.id, e.target.value)
-                              }
-                              onBlur={() => handleQtyInputBlur(dish.id)}
-                              className={`shrink-0 w-11 sm:w-14 min-h-[1.75rem] sm:min-h-[2rem] px-1 sm:px-1.5 py-0.5 rounded-lg sm:rounded-xl text-center font-black text-fluid-base transition outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
-                                isSelected
-                                  ? isMorning
-                                    ? "bg-orange-600 text-white placeholder:text-orange-200 shadow-md focus-visible:ring-orange-500"
-                                    : "bg-indigo-600 text-white placeholder:text-indigo-200 shadow-md focus-visible:ring-indigo-500"
-                                  : "bg-slate-50 border border-slate-300 text-slate-800 placeholder:text-slate-400 hover:border-orange-400 focus:bg-white focus:border-orange-500 focus-visible:ring-orange-400"
-                              }`}
-                              title="Nhập số lượng (hỗ trợ số thập phân, ví dụ 0.5)"
-                            />
-                          </div>
-
-                          {/* Bottom: Price & +/- buttons */}
+                        return (
                           <div
-                            className="flex items-center justify-between pt-1 border-t border-slate-200/60 mt-1"
-                            onClick={(e) => e.stopPropagation()}
+                            key={dish.id}
+                            onClick={() => handleQuickAdd(dish.id)}
+                            className={`relative p-2 sm:p-2.5 rounded-xl sm:rounded-2xl border-2 transition-all cursor-pointer select-none active:scale-[0.98] ${
+                              isSelected
+                                ? isQuickMode
+                                  ? "bg-emerald-50/90 border-emerald-500 shadow-sm ring-1 ring-emerald-400"
+                                  : isMorning
+                                    ? "bg-amber-50/90 border-orange-500 shadow-sm ring-1 ring-orange-400"
+                                    : "bg-indigo-50/90 border-indigo-500 shadow-sm ring-1 ring-indigo-400"
+                                : isQuickMode
+                                  ? "bg-white border-slate-200 hover:border-emerald-300"
+                                  : "bg-white border-slate-200 hover:border-orange-300"
+                            }`}
                           >
-                            <span className="text-fluid-2xs sm:text-xs font-bold text-orange-700">
-                              {formatCurrency(dish.price || 0)}
-                            </span>
+                            {/* Top: Short Name & Editable Quantity Input */}
+                            <div className="flex items-start justify-between gap-1 sm:gap-1.5 mb-1 sm:mb-1.5">
+                              <div className="min-w-0">
+                                <span
+                                  className={`text-fluid-xl font-black block tracking-tight ${
+                                    isSelected
+                                      ? isQuickMode
+                                        ? "text-emerald-900"
+                                        : isMorning
+                                          ? "text-red-700"
+                                          : "text-indigo-900"
+                                      : "text-slate-800"
+                                  }`}
+                                >
+                                  {dish.shortName}
+                                </span>
+                                <span className="text-fluid-2xs sm:text-xs text-slate-500 font-medium line-clamp-1">
+                                  {dish.name}
+                                </span>
+                              </div>
 
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                aria-label={`Giảm 1 ${dish.name}`}
-                                onClick={() => handleQtyChange(dish.id, -1)}
-                                disabled={qty === 0}
-                                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl flex items-center justify-center font-black transition ${
-                                  qty > 0
-                                    ? "bg-slate-200 hover:bg-slate-300 text-slate-800 active:scale-95"
-                                    : "bg-slate-100 text-slate-300 cursor-not-allowed"
+                              {/* Editable Float Quantity Input */}
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                name={`qty-${dish.id}`}
+                                aria-label={`Số lượng ${dish.name}`}
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="none"
+                                spellCheck={false}
+                                enterKeyHint="done"
+                                value={inputValue}
+                                placeholder="0"
+                                onClick={(e) => e.stopPropagation()}
+                                onFocus={(e) => e.target.select()}
+                                onChange={(e) =>
+                                  handleQtyInputChange(dish.id, e.target.value)
+                                }
+                                onBlur={() => handleQtyInputBlur(dish.id)}
+                                className={`shrink-0 w-11 sm:w-14 min-h-[1.75rem] sm:min-h-[2rem] px-1 sm:px-1.5 py-0.5 rounded-lg sm:rounded-xl text-center font-black text-fluid-base transition outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
+                                  isSelected
+                                    ? isQuickMode
+                                      ? "bg-emerald-600 text-white placeholder:text-emerald-200 shadow-md focus-visible:ring-emerald-500"
+                                      : isMorning
+                                        ? "bg-orange-600 text-white placeholder:text-orange-200 shadow-md focus-visible:ring-orange-500"
+                                        : "bg-indigo-600 text-white placeholder:text-indigo-200 shadow-md focus-visible:ring-indigo-500"
+                                    : "bg-slate-50 border border-slate-300 text-slate-800 placeholder:text-slate-400 hover:border-orange-400 focus:bg-white focus:border-orange-500 focus-visible:ring-orange-400"
                                 }`}
-                              >
-                                <Minus className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />
-                              </button>
+                                title="Nhập số lượng (hỗ trợ số thập phân, ví dụ 0.5)"
+                              />
+                            </div>
 
-                              <button
-                                type="button"
-                                aria-label={`Tăng 1 ${dish.name}`}
-                                onClick={() => handleQtyChange(dish.id, 1)}
-                                className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl text-white flex items-center justify-center font-black shadow-xs transition active:scale-95 ${
-                                  isMorning
-                                    ? "bg-orange-500 hover:bg-orange-600"
-                                    : "bg-indigo-600 hover:bg-indigo-700"
-                                }`}
-                              >
-                                <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />
-                              </button>
+                            {/* Bottom: Price & +/- buttons */}
+                            <div
+                              className="flex items-center justify-between pt-1 border-t border-slate-200/60 mt-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <span className="text-fluid-2xs sm:text-xs font-bold text-orange-700">
+                                {formatCurrency(dish.price || 0)}
+                              </span>
+
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  aria-label={`Giảm 1 ${dish.name}`}
+                                  onClick={() => handleQtyChange(dish.id, -1)}
+                                  disabled={qty === 0}
+                                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl flex items-center justify-center font-black transition ${
+                                    qty > 0
+                                      ? "bg-slate-200 hover:bg-slate-300 text-slate-800 active:scale-95"
+                                      : "bg-slate-100 text-slate-300 cursor-not-allowed"
+                                  }`}
+                                >
+                                  <Minus className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  aria-label={`Tăng 1 ${dish.name}`}
+                                  onClick={() => handleQtyChange(dish.id, 1)}
+                                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl text-white flex items-center justify-center font-black shadow-xs transition active:scale-95 ${
+                                    isQuickMode
+                                      ? "bg-emerald-600 hover:bg-emerald-700"
+                                      : isMorning
+                                        ? "bg-orange-500 hover:bg-orange-600"
+                                        : "bg-indigo-600 hover:bg-indigo-700"
+                                  }`}
+                                >
+                                  <Plus className="w-3 h-3 sm:w-3.5 sm:h-3.5 stroke-[3]" />
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -730,15 +841,21 @@ export default function OrderRowModal({
                 className={`w-full py-3 sm:py-4 px-4 sm:px-6 rounded-xl sm:rounded-2xl text-white font-black text-fluid-sm shadow-lg transition-all flex items-center justify-center gap-2 ${
                   !isAdmin
                     ? "bg-slate-300 text-slate-500 cursor-not-allowed opacity-60 shadow-none"
-                    : isMorning
-                      ? "bg-gradient-to-r from-orange-600 to-amber-500 hover:from-orange-700 hover:to-amber-600 active:scale-[0.99] shadow-orange-500/30"
-                      : "bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 active:scale-[0.99] shadow-indigo-600/30"
+                    : isQuickMode
+                      ? "bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.99] shadow-emerald-500/30"
+                      : isMorning
+                        ? "bg-gradient-to-r from-orange-600 to-amber-500 hover:from-orange-700 hover:to-amber-600 active:scale-[0.99] shadow-orange-500/30"
+                        : "bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 active:scale-[0.99] shadow-indigo-600/30"
                 }`}
               >
                 <span>
-                  {editingRow
-                    ? `LƯU (${isMorning ? "SÁNG" : "CHIỀU"})`
-                    : `TẠO ĐƠN ${isMorning ? "SÁNG" : "CHIỀU"}`}
+                  {isQuickMode
+                    ? editingRow
+                      ? "LƯU ĐƠN NHANH"
+                      : "TẠO ĐƠN NHANH"
+                    : editingRow
+                      ? `LƯU (${isMorning ? "SÁNG" : "CHIỀU"})`
+                      : `TẠO ĐƠN ${isMorning ? "SÁNG" : "CHIỀU"}`}
                   {totalItemsSelected > 0
                     ? ` (${formatQuantity(totalItemsSelected)} món • ${formatCurrency(totalPriceSelected)})`
                     : ""}

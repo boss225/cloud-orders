@@ -11,10 +11,12 @@ import {
   BellOff,
   BellRing,
   CheckCircle2,
+  Layers,
   Moon,
   Send,
   Smartphone,
   Sun,
+  Zap,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useOrder } from '@/context/OrderContext';
@@ -44,6 +46,8 @@ interface NotifiedTransferOrder {
   status: 'settled' | 'mismatch' | 'paid' | 'pending';
   orderCode: string;
   eventId: string;
+  mergedCount?: number;
+  isQuickOrder?: boolean;
 }
 
 const MAX_RENDERED_ITEMS = 50;
@@ -310,7 +314,7 @@ export default function PushNotificationButton({ variant = 'navbar' }: Props) {
     if (!isSubscribed) return [];
 
     const dishMap = new Map(dishes.map((d) => [d.id, d]));
-    const orderByEventId = new Map<string, { sheet: DailySheet; order: OrderRow }>();
+    const ordersByEventId = new Map<string, Array<{ sheet: DailySheet; order: OrderRow }>>();
     const orderByPaymentCode = new Map<string, { sheet: DailySheet; order: OrderRow }>();
 
     for (const sheet of allDailySheets) {
@@ -318,7 +322,9 @@ export default function PushNotificationButton({ variant = 'navbar' }: Props) {
         const paymentCode = getOrderPaymentCode(order.id).toUpperCase();
         orderByPaymentCode.set(paymentCode, { sheet, order });
         if (order.paymentEventId) {
-          orderByEventId.set(order.paymentEventId, { sheet, order });
+          const list = ordersByEventId.get(order.paymentEventId) || [];
+          list.push({ sheet, order });
+          ordersByEventId.set(order.paymentEventId, list);
         }
       }
     }
@@ -331,13 +337,51 @@ export default function PushNotificationButton({ variant = 'navbar' }: Props) {
     for (const evt of bankEvents) {
       if (!isCloudOrderQrPaymentEvent(evt) || !evt.amount) continue;
 
-      const matched =
-        orderByEventId.get(evt.id) ||
-        (evt.orderCode ? orderByPaymentCode.get(evt.orderCode.toUpperCase()) : undefined);
+      const matchedList = ordersByEventId.get(evt.id);
+      if (matchedList && matchedList.length > 0) {
+        const sorted = [...matchedList].sort((a, b) => b.sheet.date.localeCompare(a.sheet.date));
+        const primary = sorted[0];
+        const expectedAmount = sorted.reduce(
+          (sum, entry) => sum + calculateOrderTotal(entry.order, dishMap).total,
+          0,
+        );
+        const allPaid = sorted.every((entry) => entry.order.isPaid);
+        const status: NotifiedTransferOrder['status'] = allPaid ? 'settled' : 'pending';
 
-      if (!matched) continue;
+        seenEventIds.add(evt.id);
+        for (const entry of sorted) matchedOrderIds.add(entry.order.id);
 
-      const { sheet, order } = matched;
+        items.push({
+          key: `event-${evt.id}`,
+          orderId: primary.order.id,
+          orderStt: primary.order.stt,
+          date: primary.sheet.date,
+          session: primary.order.session || 'morning',
+          customerName: (primary.order.customerName || '').trim(),
+          roomOrAddress: (primary.order.roomOrAddress || '').trim(),
+          amount: evt.amount,
+          expectedAmount,
+          bank: evt.bank || null,
+          timestamp:
+            evt.receivedAt ||
+            primary.order.paidAt ||
+            primary.order.updatedAt ||
+            primary.order.createdAt,
+          status,
+          orderCode: evt.orderCode || getOrderPaymentCode(primary.order.id),
+          eventId: evt.id,
+          ...(sorted.length > 1 ? { mergedCount: sorted.length } : {}),
+          ...(sorted.length === 1 && primary.order.isQuickOrder ? { isQuickOrder: true } : {}),
+        });
+        continue;
+      }
+
+      const matchedSingle = evt.orderCode
+        ? orderByPaymentCode.get(evt.orderCode.toUpperCase())
+        : undefined;
+      if (!matchedSingle) continue;
+
+      const { sheet, order } = matchedSingle;
       const expectedAmount = calculateOrderTotal(order, dishMap).total;
       let status: NotifiedTransferOrder['status'];
       if (order.isPaid && order.paymentEventId === evt.id) {
@@ -368,33 +412,43 @@ export default function PushNotificationButton({ variant = 'navbar' }: Props) {
         status,
         orderCode: evt.orderCode || getOrderPaymentCode(order.id),
         eventId: evt.id,
+        ...(order.isQuickOrder ? { isQuickOrder: true } : {}),
       });
     }
 
-    // 2. Bổ sung các đơn đã có paymentEventId trên sheet (hiển thị ngay cả khi bank_events chưa tải xong hoặc đã xoá bớt)
-    for (const sheet of allDailySheets) {
-      for (const order of sheet.orders || []) {
-        if (!order.paymentEventId) continue;
-        if (seenEventIds.has(order.paymentEventId) || matchedOrderIds.has(order.id)) continue;
+    // 2. Bổ sung các đơn đã có paymentEventId trên sheet (gom nhóm theo paymentEventId nếu là bill gộp)
+    for (const [eventId, list] of Array.from(ordersByEventId.entries())) {
+      if (seenEventIds.has(eventId)) continue;
+      const remaining = list.filter((entry) => !matchedOrderIds.has(entry.order.id));
+      if (remaining.length === 0) continue;
 
-        const expectedAmount = calculateOrderTotal(order, dishMap).total;
-        items.push({
-          key: `order-${order.id}-${order.paymentEventId}`,
-          orderId: order.id,
-          orderStt: order.stt,
-          date: sheet.date,
-          session: order.session || 'morning',
-          customerName: (order.customerName || '').trim(),
-          roomOrAddress: (order.roomOrAddress || '').trim(),
-          amount: expectedAmount,
-          expectedAmount,
-          bank: null,
-          timestamp: order.paidAt || order.updatedAt || order.createdAt,
-          status: order.isPaid ? 'settled' : 'pending',
-          orderCode: getOrderPaymentCode(order.id),
-          eventId: order.paymentEventId,
-        });
-      }
+      const sorted = [...remaining].sort((a, b) => b.sheet.date.localeCompare(a.sheet.date));
+      const primary = sorted[0];
+      const expectedAmount = sorted.reduce(
+        (sum, entry) => sum + calculateOrderTotal(entry.order, dishMap).total,
+        0,
+      );
+      const allPaid = sorted.every((entry) => entry.order.isPaid);
+      for (const entry of sorted) matchedOrderIds.add(entry.order.id);
+
+      items.push({
+        key: `order-${primary.order.id}-${eventId}`,
+        orderId: primary.order.id,
+        orderStt: primary.order.stt,
+        date: primary.sheet.date,
+        session: primary.order.session || 'morning',
+        customerName: (primary.order.customerName || '').trim(),
+        roomOrAddress: (primary.order.roomOrAddress || '').trim(),
+        amount: expectedAmount,
+        expectedAmount,
+        bank: null,
+        timestamp: primary.order.paidAt || primary.order.updatedAt || primary.order.createdAt,
+        status: allPaid ? 'settled' : 'pending',
+        orderCode: getOrderPaymentCode(primary.order.id),
+        eventId,
+        ...(sorted.length > 1 ? { mergedCount: sorted.length } : {}),
+        ...(sorted.length === 1 && primary.order.isQuickOrder ? { isQuickOrder: true } : {}),
+      });
     }
 
     items.sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0));
@@ -680,22 +734,38 @@ export default function PushNotificationButton({ variant = 'navbar' }: Props) {
 
                           <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] leading-tight">
                             <div className="flex flex-wrap items-center gap-1 min-w-0">
-                              <span
-                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md font-bold ${
-                                  isMorning
-                                    ? 'bg-amber-50 text-amber-700'
-                                    : 'bg-indigo-50 text-indigo-700'
-                                }`}
-                              >
-                                {isMorning ? (
-                                  <Sun className="w-2.5 h-2.5" aria-hidden="true" />
-                                ) : (
-                                  <Moon className="w-2.5 h-2.5" aria-hidden="true" />
-                                )}
-                                <span>
-                                  {formatShortOrderDate(item.date, todayStr)}
+                              {item.isQuickOrder ? (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md font-bold bg-emerald-50 text-emerald-700">
+                                  <Zap className="w-2.5 h-2.5" aria-hidden="true" />
+                                  <span>
+                                    Đơn ngoài · {formatShortOrderDate(item.date, todayStr)}
+                                  </span>
                                 </span>
-                              </span>
+                              ) : (
+                                <span
+                                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md font-bold ${
+                                    isMorning
+                                      ? 'bg-amber-50 text-amber-700'
+                                      : 'bg-indigo-50 text-indigo-700'
+                                  }`}
+                                >
+                                  {isMorning ? (
+                                    <Sun className="w-2.5 h-2.5" aria-hidden="true" />
+                                  ) : (
+                                    <Moon className="w-2.5 h-2.5" aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {formatShortOrderDate(item.date, todayStr)}
+                                  </span>
+                                </span>
+                              )}
+
+                              {item.mergedCount && item.mergedCount > 1 && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-700 font-bold">
+                                  <Layers className="w-2.5 h-2.5" aria-hidden="true" />
+                                  <span>Gộp {item.mergedCount} đơn</span>
+                                </span>
+                              )}
 
                               {item.status === 'settled' ? (
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100/90 text-emerald-800 font-bold">

@@ -79,8 +79,11 @@ function formatShortDate(dateStr?: string): string {
 
 function formatSessionDateLabel(order?: SettleOrderResult['order']): string | null {
   if (!order) return null;
-  const sessionLabel = order.session === 'afternoon' ? 'Chiều' : 'Sáng';
   const dateLabel = formatShortDate(order.date);
+  if (order.isQuickOrder) {
+    return dateLabel ? `Đơn ngoài ${dateLabel}` : 'Đơn ngoài';
+  }
+  const sessionLabel = order.session === 'afternoon' ? 'Chiều' : 'Sáng';
   return dateLabel ? `${sessionLabel} ${dateLabel}` : sessionLabel;
 }
 
@@ -106,17 +109,35 @@ export function buildBankTransferPushPayload(
   let body = evt.content || evt.raw.slice(0, 140);
   let url = '/admin/invoice';
 
+  const mergedCount = settleResult?.mergedOrderCount;
+  const isMerged = typeof mergedCount === 'number' && mergedCount > 1;
+
   if (settleResult?.settled && settleResult.order) {
-    body = customerLabel
-      ? `${customerLabel} đã chuyển khoản thanh toán${sessionSuffix}`
-      : `Đơn ${evt.orderCode} đã chuyển khoản thanh toán${sessionSuffix}`;
-    url = `/admin?date=${encodeURIComponent(settleResult.order.date)}`;
+    if (isMerged) {
+      body = customerLabel
+        ? `${customerLabel} đã chuyển khoản bill gộp ${mergedCount} đơn`
+        : `Bill gộp ${mergedCount} đơn (${evt.orderCode}) đã chuyển khoản thanh toán`;
+      url = '/admin/finance';
+    } else {
+      body = customerLabel
+        ? `${customerLabel} đã chuyển khoản thanh toán${sessionSuffix}`
+        : `Đơn ${evt.orderCode} đã chuyển khoản thanh toán${sessionSuffix}`;
+      url = settleResult.order.isQuickOrder
+        ? `/admin?date=${encodeURIComponent(settleResult.order.date)}&quickOrder=${encodeURIComponent(settleResult.order.id)}`
+        : `/admin?date=${encodeURIComponent(settleResult.order.date)}`;
+    }
   } else if (settleResult?.reason === 'amount_mismatch' && settleResult.order) {
-    title = `Nhận ${amountText} · Lệch số tiền đơn`;
-    body = `${customerLabel || evt.orderCode}${sessionSuffix} · Cần ${formatVnd(settleResult.order.expectedAmount)} (${bankLabel})`;
+    title = isMerged
+      ? `Nhận ${amountText} · Lệch tiền bill gộp (${mergedCount} đơn)`
+      : `Nhận ${amountText} · Lệch số tiền đơn`;
+    body = isMerged
+      ? `${customerLabel || evt.orderCode} · Cần ${formatVnd(settleResult.order.expectedAmount)} (${bankLabel})`
+      : `${customerLabel || evt.orderCode}${sessionSuffix} · Cần ${formatVnd(settleResult.order.expectedAmount)} (${bankLabel})`;
     url = '/admin/invoice';
   } else if (customerLabel) {
-    body = `${customerLabel} đã chuyển khoản ${sessionSuffix}`;
+    body = isMerged
+      ? `${customerLabel} đã chuyển khoản bill gộp ${mergedCount} đơn`
+      : `${customerLabel} đã chuyển khoản ${sessionSuffix}`;
   }
 
   return {

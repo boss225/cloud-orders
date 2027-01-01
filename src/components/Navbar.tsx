@@ -498,7 +498,7 @@ export default function Navbar() {
         {/* Left: Brand + Desktop Navigation */}
         <div className="flex items-center gap-2 lg:gap-3 shrink-0 min-w-0">
           <Link
-            href="/"
+            href="/admin"
             className="flex items-center gap-2 shrink-0 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 rounded-xl"
             aria-label="Nhà Mây - Trang chủ"
           >

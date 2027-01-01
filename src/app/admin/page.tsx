@@ -1,21 +1,123 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { Suspense, useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useOrder } from '@/context/OrderContext';
 import OrderSheetTable from '@/components/OrderSheetTable';
 import OrderRowModal from '@/components/OrderRowModal';
 import KitchenSummaryModal from '@/components/KitchenSummaryModal';
-import { OrderRow } from '@/types';
-import { Plus, Lock, Sun, Moon } from 'lucide-react';
+import MergedBillsHistoryModal from '@/components/MergedBillsHistoryModal';
+import { deleteMergedBillFromFirestore, subscribeMergedBills } from '@/lib/firestoreSync';
+import { isSampleOrderId } from '@/lib/utils';
+import { MergedBillRecord, OrderRow } from '@/types';
+import { Plus, Lock, Zap } from 'lucide-react';
 
-export default function HomePage() {
-  const { isLoggedIn, isAdmin, openLoginModal } = useAuth();
-  const { selectedSession, focusedOrderId, clearFocusedOrder } = useOrder();
+function AdminHomeContent() {
+  const searchParams = useSearchParams();
+  const { isLoggedIn, isAdmin, isAuthLoading, openLoginModal } = useAuth();
+  const { selectedDate, selectedSession, allDailySheets, focusedOrderId, focusOrder, clearFocusedOrder } = useOrder();
   const [isRowModalOpen, setIsRowModalOpen] = useState(false);
   const [isKitchenSummaryOpen, setIsKitchenSummaryOpen] = useState(false);
+  const [isMergedBillsOpen, setIsMergedBillsOpen] = useState(false);
+  const [mergedBills, setMergedBills] = useState<MergedBillRecord[]>([]);
   const [editingRow, setEditingRow] = useState<OrderRow | null>(null);
   const [pendingScrollOrderId, setPendingScrollOrderId] = useState<string | null>(null);
+  const lastHandledQuickParamRef = useRef<string | null>(null);
+  const prunedMergedBillIdsRef = useRef<Set<string>>(new Set());
+
+  // Đọc ?quickOrder=<id> khi điều hướng client-side từ BankPaymentToast hoặc Push Notification
+  const quickOrderParam = searchParams.get('quickOrder');
+  const dateParam = searchParams.get('date');
+  useEffect(() => {
+    if (!quickOrderParam) {
+      lastHandledQuickParamRef.current = null;
+      return;
+    }
+    if (lastHandledQuickParamRef.current === quickOrderParam) return;
+    lastHandledQuickParamRef.current = quickOrderParam;
+    const validDate =
+      dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : selectedDate;
+    focusOrder(validDate, selectedSession, quickOrderParam);
+  }, [quickOrderParam, dateParam, focusOrder, selectedDate, selectedSession]);
+
+  const isFocusedOrderQuick = useMemo(() => {
+    if (!focusedOrderId) return false;
+    for (const sheet of allDailySheets) {
+      const found = sheet.orders.find((o) => o.id === focusedOrderId);
+      if (found) return Boolean(found.isQuickOrder);
+    }
+    return false;
+  }, [focusedOrderId, allDailySheets]);
+
+  useEffect(() => {
+    if (isFocusedOrderQuick && isAdmin) {
+      setIsMergedBillsOpen(true);
+    }
+  }, [isFocusedOrderQuick, isAdmin]);
+
+  useEffect(() => {
+    if (isAuthLoading || !isLoggedIn || !isAdmin) {
+      setMergedBills([]);
+      return;
+    }
+    const unsub = subscribeMergedBills(
+      (list) => setMergedBills(list),
+      (err) => console.warn('[HomePage] Lỗi tải danh sách bill gộp:', err),
+    );
+    return () => unsub();
+  }, [isAuthLoading, isLoggedIn, isAdmin]);
+
+  // Tự động dọn các bill gộp mà toàn bộ đơn con đã được thanh toán (kể cả khi thanh toán lẻ ở nơi khác)
+  useEffect(() => {
+    if (!isAdmin || mergedBills.length === 0) return;
+    const sheetByDate = new Map(allDailySheets.map((s) => [s.date, s]));
+
+    for (const bill of mergedBills) {
+      if (prunedMergedBillIdsRef.current.has(bill.id)) continue;
+
+      let shouldDelete = Boolean(bill.isPaid);
+      if (!shouldDelete) {
+        const refs = bill.orders || [];
+        const hasArchived = refs.some((r) => r.source === 'archived');
+        if (refs.length > 0 && !hasArchived) {
+          let resolved = 0;
+          let paid = 0;
+          for (const ref of refs) {
+            const order = sheetByDate.get(ref.date)?.orders.find((o) => o.id === ref.orderId);
+            if (order) {
+              resolved += 1;
+              if (order.isPaid) paid += 1;
+            }
+          }
+          if (resolved === refs.length && paid === refs.length) {
+            shouldDelete = true;
+          }
+        }
+      }
+
+      if (shouldDelete) {
+        prunedMergedBillIdsRef.current.add(bill.id);
+        void deleteMergedBillFromFirestore(bill.id).catch((err) => {
+          prunedMergedBillIdsRef.current.delete(bill.id);
+          console.warn('[MergedBill] Tự động xóa bill gộp đã thanh toán lỗi:', err);
+        });
+      }
+    }
+  }, [isAdmin, mergedBills, allDailySheets]);
+
+  // Badge trên nút "Đơn Ngoài" chỉ đếm số đơn ngoài chưa thanh toán (không cộng bill gộp)
+  const unpaidQuickOrdersCount = useMemo(() => {
+    let count = 0;
+    for (const sheet of allDailySheets) {
+      for (const order of sheet.orders || []) {
+        if (!isSampleOrderId(order.id) && order.isQuickOrder && !order.isPaid) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }, [allDailySheets]);
 
   const handleOrderCreated = useCallback((order: OrderRow) => {
     setPendingScrollOrderId(order.id);
@@ -44,6 +146,14 @@ export default function HomePage() {
     setIsRowModalOpen(true);
   };
 
+  const handleOpenMergedBills = () => {
+    if (!isAdmin) {
+      openLoginModal();
+      return;
+    }
+    setIsMergedBillsOpen(true);
+  };
+
   const isMorning = selectedSession === 'morning';
 
   return (
@@ -53,12 +163,32 @@ export default function HomePage() {
         onEditRow={handleEditRow}
         onAddNew={handleAddNew}
         onOpenKitchenSummary={() => setIsKitchenSummaryOpen(true)}
-        scrollToOrderId={pendingScrollOrderId || focusedOrderId}
+        scrollToOrderId={pendingScrollOrderId || (isFocusedOrderQuick ? null : focusedOrderId)}
         onScrolledToOrder={handleScrolledToOrder}
       />
 
-      {/* Floating Action Button (FAB) at bottom-right for iPad quick order */}
-      <div className="fixed bottom-3 right-3 sm:bottom-4 sm:right-8 z-40">
+      {/* Floating Action Buttons (FAB) at bottom-right */}
+      <div className="fixed bottom-3 right-3 sm:bottom-4 sm:right-8 z-40 flex items-center gap-2 sm:gap-2.5">
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleOpenMergedBills}
+            className="relative group flex items-center gap-2 px-3 py-3 sm:px-5 sm:py-4 rounded-full font-black text-fluid-sm sm:text-base transition-all bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 active:scale-95 text-white shadow-2xl shadow-emerald-500/45 hover:shadow-emerald-600/55"
+            title="Tạo đơn nhanh (không cần bật menu) & xem lại các bill đơn gộp"
+            aria-label="Mở đơn ngoài và bill gộp"
+          >
+            <div className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center">
+              <Zap className="w-4 h-4 stroke-[2.5]" />
+            </div>
+            <span className="hidden sm:inline tracking-wide">Tạo Nhanh</span>
+            {unpaidQuickOrdersCount > 0 && (
+              <span className="absolute -top-1 -right-1 sm:static sm:ml-0.5 min-w-[20px] h-5 px-1.5 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black flex items-center justify-center tabular-nums shadow-sm ring-2 ring-white sm:ring-0">
+                {unpaidQuickOrdersCount}
+              </span>
+            )}
+          </button>
+        )}
+
         <button
           onClick={handleAddNew}
           disabled={!isAdmin}
@@ -93,6 +223,23 @@ export default function HomePage() {
         isOpen={isKitchenSummaryOpen}
         onClose={() => setIsKitchenSummaryOpen(false)}
       />
+
+      {/* Merged Bills History Modal */}
+      <MergedBillsHistoryModal
+        isOpen={isMergedBillsOpen}
+        onClose={() => setIsMergedBillsOpen(false)}
+        mergedBills={mergedBills}
+        focusQuickOrderId={isFocusedOrderQuick ? focusedOrderId : null}
+        onFocusedQuickOrderHandled={clearFocusedOrder}
+      />
     </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <Suspense fallback={null}>
+      <AdminHomeContent />
+    </Suspense>
   );
 }
