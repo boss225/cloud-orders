@@ -22,7 +22,10 @@ import { Dish, PaymentMethod } from "@/types";
 import { formatQuantity } from "@/lib/utils";
 import { getVietQrUrlForCode, rasterizeQrToPngDataUrl } from "@/lib/payment";
 import { buildMergedBillSummary, MergeableOrderItem } from "@/lib/mergedBill";
-import { upsertMergedBillToFirestore } from "@/lib/firestoreSync";
+import {
+  deleteMergedBillFromFirestore,
+  upsertMergedBillToFirestore,
+} from "@/lib/firestoreSync";
 import MergeOrderSearchPicker from "./MergeOrderSearchPicker";
 
 interface Props {
@@ -65,6 +68,8 @@ export default function MergedPaymentBillModal({
   const orderListPanelRef = useRef<HTMLDivElement>(null);
   const qrPromiseRef = useRef<Promise<string> | null>(null);
   const syncPromiseRef = useRef<Promise<boolean> | null>(null);
+  const lastSyncedCodeRef = useRef<string | null>(null);
+  const exportedCodesRef = useRef<Set<string>>(new Set());
 
   const [showOrderList, setShowOrderList] = useState(false);
   const [orderListStyle, setOrderListStyle] = useState<{
@@ -88,7 +93,13 @@ export default function MergedPaymentBillModal({
 
   // Reset transient UI state chỉ khi modal mở mới (để không bị tự thu gọn danh sách khi thêm/xoá đơn)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      lastSyncedCodeRef.current = null;
+      exportedCodesRef.current.clear();
+      return;
+    }
+    lastSyncedCodeRef.current = null;
+    exportedCodesRef.current.clear();
     setShowOrderList(false);
     setQrLoadError(false);
     setIsChoosingMethod(false);
@@ -114,8 +125,11 @@ export default function MergedPaymentBillModal({
     [billOrders, dishes],
   );
 
+  // Yêu cầu tối thiểu 2 đơn chưa trả mới lưu thành bill gộp & tạo mã QR gộp
+  const needsMoreOrders = !summary.allPaid && summary.orderCount < 2;
+
   const billSyncSignature = useMemo(() => {
-    if (!isOpen || !isAdmin || summary.orderCount === 0 || summary.allPaid) return "";
+    if (!isOpen || !isAdmin || summary.orderCount < 2 || summary.allPaid) return "";
     return JSON.stringify({
       paymentCode: summary.paymentCode,
       customerName: summary.customerName,
@@ -146,14 +160,26 @@ export default function MergedPaymentBillModal({
   latestSummaryRef.current = summary;
 
   // Tự động lưu cấu hình bill gộp lên Firestore ngay khi hiển thị để Bank Webhook đối soát tự động
+  // Đồng thời tự dọn bản ghi nháp cũ trong cùng phiên mở modal nếu thêm/xóa đơn làm đổi mã QR (và bản cũ chưa copy/chia sẻ)
   useEffect(() => {
     if (!billSyncSignature) {
+      const prevCode = lastSyncedCodeRef.current;
+      if (isOpen && needsMoreOrders && prevCode && !exportedCodesRef.current.has(prevCode)) {
+        lastSyncedCodeRef.current = null;
+        void deleteMergedBillFromFirestore(prevCode).catch(() => undefined);
+      }
       setSyncState("idle");
       syncPromiseRef.current = null;
       return;
     }
 
     const current = latestSummaryRef.current;
+    const prevCode = lastSyncedCodeRef.current;
+    if (prevCode && prevCode !== current.paymentCode && !exportedCodesRef.current.has(prevCode)) {
+      void deleteMergedBillFromFirestore(prevCode).catch(() => undefined);
+    }
+    lastSyncedCodeRef.current = current.paymentCode;
+
     let cancelled = false;
     setSyncState("saving");
 
@@ -184,10 +210,10 @@ export default function MergedPaymentBillModal({
     return () => {
       cancelled = true;
     };
-  }, [billSyncSignature, syncRetryKey]);
+  }, [billSyncSignature, syncRetryKey, isOpen, needsMoreOrders]);
 
   const qrUrl =
-    isOpen && !summary.allPaid && summary.orderCount > 0
+    isOpen && !summary.allPaid && summary.orderCount >= 2
       ? `${getVietQrUrlForCode(summary.payable, summary.paymentCode)}${
           qrRetryKey > 0 ? `&r=${qrRetryKey}` : ""
         }`
@@ -405,8 +431,10 @@ export default function MergedPaymentBillModal({
   };
 
   const shareBill = async () => {
+    if (needsMoreOrders) return;
     const blob = await createBillBlob();
     if (!blob) return;
+    exportedCodesRef.current.add(summary.paymentCode);
 
     const fileName = `hoa-don-gop-${summary.invoiceNo}.png`;
     const file = new File([blob], fileName, { type: "image/png" });
@@ -447,6 +475,8 @@ export default function MergedPaymentBillModal({
   };
 
   const copyBillImage = async () => {
+    if (needsMoreOrders) return;
+    exportedCodesRef.current.add(summary.paymentCode);
     const blobPromise = createBillBlob();
     if (
       typeof ClipboardItem !== "undefined" &&
@@ -581,6 +611,14 @@ export default function MergedPaymentBillModal({
             </div>
           )}
 
+          {/* Notice when fewer than 2 unpaid orders remain */}
+          {needsMoreOrders && (
+            <div className="mx-auto max-w-[430px] rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Cần tối thiểu <strong>2 đơn chưa trả</strong> để tạo Bill gộp QR — hãy dùng ô{" "}
+              <strong>Tìm thêm đơn</strong> bên dưới để thêm đơn.
+            </div>
+          )}
+
           {/* Notice if some selected orders were just paid individually */}
           {skippedPaidCount > 0 && (
             <div className="mx-auto max-w-[430px] rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
@@ -678,9 +716,9 @@ export default function MergedPaymentBillModal({
               </table>
 
               <div
-                className={`mt-4 ${summary.allPaid ? "" : "flex items-center gap-3"}`}
+                className={`mt-4 ${summary.allPaid || needsMoreOrders ? "" : "flex items-center gap-3"}`}
               >
-                {!summary.allPaid && (
+                {!summary.allPaid && !needsMoreOrders && (
                   <div className="shrink-0 text-center">
                     <div className="flex h-[90px] w-[95px] items-center justify-center rounded-xl border border-slate-200 bg-white p-1">
                       {qrLoadError ? (
@@ -955,8 +993,8 @@ export default function MergedPaymentBillModal({
               <button
                 type="button"
                 onClick={copyBillImage}
-                disabled={isExporting}
-                className="flex items-center justify-center gap-1 rounded-xl bg-orange-600 px-2 py-2.5 text-xs font-black text-white hover:bg-orange-700 disabled:opacity-60"
+                disabled={isExporting || needsMoreOrders}
+                className="flex items-center justify-center gap-1 rounded-xl bg-orange-600 px-2 py-2.5 text-xs font-black text-white hover:bg-orange-700 disabled:opacity-50"
               >
                 {copiedImage ? (
                   <Check className="h-4 w-4" aria-hidden="true" />
@@ -968,8 +1006,8 @@ export default function MergedPaymentBillModal({
               <button
                 type="button"
                 onClick={shareBill}
-                disabled={isExporting}
-                className="flex items-center justify-center gap-1 rounded-xl border border-slate-300 px-2 py-2.5 text-xs font-black text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                disabled={isExporting || needsMoreOrders}
+                className="flex items-center justify-center gap-1 rounded-xl border border-slate-300 px-2 py-2.5 text-xs font-black text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
                 {sharedImage ? (
                   <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />

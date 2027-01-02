@@ -429,7 +429,11 @@ export default function Navbar() {
                       item.afternoonOrderCount !== undefined) && (
                       <span className="text-slate-400 font-normal ml-1">
                         (☀️{item.morningOrderCount || 0} 🌙
-                        {item.afternoonOrderCount || 0})
+                        {item.afternoonOrderCount || 0}
+                        {(item.quickOrderCount || 0) > 0
+                          ? ` ⚡${item.quickOrderCount}`
+                          : ""}
+                        )
                       </span>
                     )}
                   </span>

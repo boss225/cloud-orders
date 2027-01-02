@@ -62,6 +62,7 @@ import MergedPaymentBillModal from '@/components/MergedPaymentBillModal';
 import { markMergedBillPaymentInFirestore } from '@/lib/firestoreSync';
 import {
   archivedDebtToMergeableItem,
+  buildMergedBillSummary,
   getAllDeliveredUnpaidOrders,
   MergeableOrderItem,
   sheetOrderToMergeableItem,
@@ -955,8 +956,26 @@ export default function FinancePage() {
         createdAt: o.createdAt,
       }));
       const totalAmount = targetOrders.reduce((s, o) => s + o.totalAmount, 0);
+      const restoreSummary = buildMergedBillSummary(targetOrders, dishes);
+      const restoreRecord = {
+        id: paymentCode,
+        paymentCode,
+        customerName: restoreSummary.customerName,
+        roomOrAddress: restoreSummary.roomOrAddress,
+        phone: restoreSummary.phone,
+        orders: restoreSummary.orderRefs,
+        orderCount: restoreSummary.orderCount,
+        totalAmount: restoreSummary.payable,
+        dateFrom: restoreSummary.dateFrom,
+        dateTo: restoreSummary.dateTo,
+        isPaid: false,
+      };
       await applyBulkOrderPayment(entries, method);
-      void markMergedBillPaymentInFirestore(paymentCode, method).catch((err) =>
+      void markMergedBillPaymentInFirestore(
+        paymentCode,
+        method,
+        method === null ? restoreRecord : undefined
+      ).catch((err) =>
         console.warn('[MergedBill] Cập nhật trạng thái bill gộp lỗi:', err)
       );
 
@@ -969,7 +988,11 @@ export default function FinancePage() {
           onUndo: async () => {
             try {
               await applyBulkOrderPayment(entries, null);
-              void markMergedBillPaymentInFirestore(paymentCode, null).catch(() => undefined);
+              void markMergedBillPaymentInFirestore(
+                paymentCode,
+                null,
+                restoreRecord
+              ).catch(() => undefined);
               showToast(`Đã hoàn tác ${entries.length} đơn về Chưa trả`);
             } catch (err) {
               console.error(err);
@@ -979,7 +1002,7 @@ export default function FinancePage() {
         });
       }
     },
-    [applyBulkOrderPayment, showToast]
+    [applyBulkOrderPayment, showToast, dishes]
   );
 
   const handleRebuildLedgers = useCallback(async () => {

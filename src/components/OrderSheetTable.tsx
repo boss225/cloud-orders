@@ -20,6 +20,7 @@ import SwapSessionsDialog, {
 } from "@/components/SwapSessionsDialog";
 import { markMergedBillPaymentInFirestore } from "@/lib/firestoreSync";
 import {
+  buildMergedBillSummary,
   getAllDeliveredUnpaidOrders,
   MergeableOrderItem,
   sheetOrderToMergeableItem,
@@ -486,11 +487,30 @@ export default function OrderSheetTable({
         targetOrders.map((o) => ({ date: o.date, rowId: o.id })),
         method,
       );
-      void markMergedBillPaymentInFirestore(paymentCode, method).catch((err) =>
+      const restoreSummary = method === null ? buildMergedBillSummary(targetOrders, dishes) : null;
+      void markMergedBillPaymentInFirestore(
+        paymentCode,
+        method,
+        restoreSummary
+          ? {
+              id: paymentCode,
+              paymentCode,
+              customerName: restoreSummary.customerName,
+              roomOrAddress: restoreSummary.roomOrAddress,
+              phone: restoreSummary.phone,
+              orders: restoreSummary.orderRefs,
+              orderCount: restoreSummary.orderCount,
+              totalAmount: restoreSummary.payable,
+              dateFrom: restoreSummary.dateFrom,
+              dateTo: restoreSummary.dateTo,
+              isPaid: false,
+            }
+          : undefined,
+      ).catch((err) =>
         console.warn("[MergedBill] Cập nhật trạng thái bill gộp lỗi:", err),
       );
     },
-    [setMultipleOrdersPaymentStatus],
+    [setMultipleOrdersPaymentStatus, dishes],
   );
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 

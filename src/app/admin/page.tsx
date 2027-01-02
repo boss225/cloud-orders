@@ -1,7 +1,7 @@
 'use client';
 
 import React, { Suspense, useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useOrder } from '@/context/OrderContext';
 import OrderSheetTable from '@/components/OrderSheetTable';
@@ -14,6 +14,7 @@ import { MergedBillRecord, OrderRow } from '@/types';
 import { Plus, Lock, Zap } from 'lucide-react';
 
 function AdminHomeContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const { isLoggedIn, isAdmin, isAuthLoading, openLoginModal } = useAuth();
   const { selectedDate, selectedSession, allDailySheets, focusedOrderId, focusOrder, clearFocusedOrder } = useOrder();
@@ -26,7 +27,8 @@ function AdminHomeContent() {
   const lastHandledQuickParamRef = useRef<string | null>(null);
   const prunedMergedBillIdsRef = useRef<Set<string>>(new Set());
 
-  // Đọc ?quickOrder=<id> khi điều hướng client-side từ BankPaymentToast hoặc Push Notification
+  // Đọc ?quickOrder=<id> khi điều hướng client-side từ BankPaymentToast hoặc Push Notification,
+  // sau đó dọn query param để bấm lại lần sau vẫn kích hoạt bình thường
   const quickOrderParam = searchParams.get('quickOrder');
   const dateParam = searchParams.get('date');
   useEffect(() => {
@@ -39,7 +41,8 @@ function AdminHomeContent() {
     const validDate =
       dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : selectedDate;
     focusOrder(validDate, selectedSession, quickOrderParam);
-  }, [quickOrderParam, dateParam, focusOrder, selectedDate, selectedSession]);
+    router.replace('/admin', { scroll: false });
+  }, [quickOrderParam, dateParam, focusOrder, selectedDate, selectedSession, router]);
 
   const isFocusedOrderQuick = useMemo(() => {
     if (!focusedOrderId) return false;

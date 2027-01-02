@@ -894,7 +894,7 @@ export async function upsertMergedBillToFirestore(
 export async function markMergedBillPaymentInFirestore(
   paymentCode: string,
   paymentMethod: PaymentMethod | null,
-  _paymentEventId?: string
+  restoreRecord?: Omit<MergedBillRecord, 'createdAt' | 'updatedAt'>
 ): Promise<void> {
   const { db } = getFirebaseInstance();
   if (!db || !paymentCode) return;
@@ -906,21 +906,33 @@ export async function markMergedBillPaymentInFirestore(
     return;
   }
 
+  // Khi Hoàn tác thanh toán: khôi phục lại document merged_bills để mã QR đã gửi khách vẫn tự gạch nợ được
   const snap = await getDoc(ref);
-  if (!snap.exists()) return;
-  const current = snap.data() as MergedBillRecord;
   const now = new Date().toISOString();
-  await setDoc(
-    ref,
-    clean({
-      ...current,
+  if (snap.exists()) {
+    const current = snap.data() as MergedBillRecord;
+    await setDoc(
+      ref,
+      clean({
+        ...current,
+        isPaid: false,
+        paymentMethod: undefined,
+        paidAt: undefined,
+        paymentEventId: undefined,
+        updatedAt: now,
+      })
+    );
+    return;
+  }
+
+  if (restoreRecord && restoreRecord.orderCount >= 2) {
+    await upsertMergedBillToFirestore({
+      ...restoreRecord,
+      id: paymentCode,
+      paymentCode,
       isPaid: false,
-      paymentMethod: undefined,
-      paidAt: undefined,
-      paymentEventId: undefined,
-      updatedAt: now,
-    })
-  );
+    });
+  }
 }
 
 export function subscribeMergedBills(

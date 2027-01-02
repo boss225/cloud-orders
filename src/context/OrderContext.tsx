@@ -34,6 +34,7 @@ export interface ActiveSalesDayInfo {
   orderCount: number;
   morningOrderCount?: number;
   afternoonOrderCount?: number;
+  quickOrderCount?: number;
   totalRevenue: number;
   updatedAt: string;
 }
@@ -67,7 +68,7 @@ interface OrderContextType {
   focusOrder: (date: string, session: MenuSession, orderId: string) => void;
   clearFocusedOrder: () => void;
   // Order actions
-  addOrderRow: (data: Partial<OrderRow>) => OrderRow | null;
+  addOrderRow: (data: Partial<OrderRow>, targetDateOverride?: string) => OrderRow | null;
   updateOrderRow: (rowId: string, updates: Partial<OrderRow>) => void;
   deleteOrderRow: (rowId: string) => void;
   quickChangeCell: (rowId: string, dishId: string, qty: number) => void;
@@ -804,8 +805,13 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
       .map((s) => ({
         date: s.date,
         orderCount: s.orders.length,
-        morningOrderCount: s.orders.filter((o) => (o.session || 'morning') === 'morning').length,
-        afternoonOrderCount: s.orders.filter((o) => o.session === 'afternoon').length,
+        morningOrderCount: s.orders.filter(
+          (o) => !o.isQuickOrder && (o.session || 'morning') === 'morning'
+        ).length,
+        afternoonOrderCount: s.orders.filter(
+          (o) => !o.isQuickOrder && o.session === 'afternoon'
+        ).length,
+        quickOrderCount: s.orders.filter((o) => Boolean(o.isQuickOrder)).length,
         totalRevenue: s.orders.reduce(
           (sum, order) => sum + calculateOrderTotal(order, dishMap).total,
           0
@@ -856,9 +862,11 @@ export function OrderProvider({ children }: { children: React.ReactNode }) {
 
   // Thêm dòng đơn hàng mới (chỉ append đúng đơn mới trong Firestore Transaction -> không bao giờ ghi đè tích giao/CK của thiết bị khác)
   const addOrderRow = useCallback(
-    (data: Partial<OrderRow>): OrderRow | null => {
-      const targetDate = selectedDateRef.current;
-      const currentSheet = latestSheetsByDateRef.current.get(targetDate) || dailySheetRef.current;
+    (data: Partial<OrderRow>, targetDateOverride?: string): OrderRow | null => {
+      const targetDate = targetDateOverride || selectedDateRef.current;
+      const currentSheet =
+        latestSheetsByDateRef.current.get(targetDate) ||
+        (targetDate === selectedDateRef.current ? dailySheetRef.current : createEmptySheet(targetDate));
       if (!currentSheet) return null;
 
       const rowSession: MenuSession = data.session || selectedSession;

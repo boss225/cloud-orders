@@ -34,6 +34,7 @@ import {
 import { setArchivedDebtPaymentStatus } from "@/lib/ledgerSync";
 import {
   archivedDebtToMergeableItem,
+  buildMergedBillSummary,
   getAllDeliveredUnpaidOrders,
   MergeableOrderItem,
   sheetOrderToMergeableItem,
@@ -240,40 +241,63 @@ export default function MergedBillsHistoryModal({
     [allQuickOrders],
   );
 
-  // Tự động chuyển sang tab Đơn ngoài, mở bộ lọc Tất cả, cuộn tới và làm nổi bật dòng khi bấm từ thông báo
+  // Bước 1: Khi nhận focusQuickOrderId từ thông báo, chuyển ngay sang tab Đơn ngoài + bộ lọc Tất cả
   useEffect(() => {
     if (!isOpen || !focusQuickOrderId) return;
     setActiveTab("quick");
     setQuickFilter("all");
     setQuickSearch("");
+  }, [isOpen, focusQuickOrderId]);
 
-    let highlightTimer: number | undefined;
+  // Bước 2: Sau khi tab & bộ lọc đã render dòng vào DOM, cuộn mượt tới đúng dòng và bật highlight
+  useEffect(() => {
+    if (
+      !isOpen ||
+      !focusQuickOrderId ||
+      activeTab !== "quick" ||
+      quickFilter !== "all" ||
+      quickSearch !== ""
+    ) {
+      return;
+    }
+
+    const escapedId =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(focusQuickOrderId)
+        : focusQuickOrderId.replace(/["\\]/g, "\\$&");
+
     const rafId = window.requestAnimationFrame(() => {
       const targetEl = document.querySelector<HTMLElement>(
-        `[data-quick-order-id="${focusQuickOrderId}"]`,
+        `[data-quick-order-id="${escapedId}"]`,
       );
       if (targetEl) {
         targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
         setHighlightedQuickOrderId(focusQuickOrderId);
         onFocusedQuickOrderHandled?.();
-        highlightTimer = window.setTimeout(() => {
-          setHighlightedQuickOrderId((curr) =>
-            curr === focusQuickOrderId ? null : curr,
-          );
-        }, 2600);
       }
     });
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      if (highlightTimer) window.clearTimeout(highlightTimer);
     };
   }, [
     isOpen,
     focusQuickOrderId,
+    activeTab,
+    quickFilter,
+    quickSearch,
     allQuickOrders.length,
     onFocusedQuickOrderHandled,
   ]);
+
+  // Bước 3: Tự tắt viền highlight độc lập (không bị cleanup hủy sớm khi focusQuickOrderId về null)
+  useEffect(() => {
+    if (!highlightedQuickOrderId) return;
+    const timer = window.setTimeout(() => {
+      setHighlightedQuickOrderId(null);
+    }, 2600);
+    return () => window.clearTimeout(timer);
+  }, [highlightedQuickOrderId]);
   const todayQuickCount = useMemo(
     () => allQuickOrders.filter((e) => e.date === todayStr).length,
     [allQuickOrders, todayStr],
@@ -481,14 +505,64 @@ export default function MergedBillsHistoryModal({
       if (sheetTargets.length > 0) {
         await setMultipleOrdersPaymentStatus(sheetTargets, method);
       }
-      for (const ord of archivedTargets) {
-        await setArchivedDebtPaymentStatus(ord.id, method);
+      if (archivedTargets.length > 0) {
+        const nowIso = new Date().toISOString();
+        for (const ord of archivedTargets) {
+          await setArchivedDebtPaymentStatus(ord.id, method);
+        }
+        // Cập nhật cache cục bộ để không hiển thị trạng thái cũ nếu mở lại ngay trong cùng phiên
+        setLoadedArchivedDebts((prev) => {
+          const next = new Map(prev);
+          for (const ord of archivedTargets) {
+            const existing = next.get(ord.id);
+            if (!existing) continue;
+            next.set(
+              ord.id,
+              method
+                ? {
+                    ...existing,
+                    isPaid: true,
+                    paymentMethod: method,
+                    paidAt: nowIso,
+                    updatedAt: nowIso,
+                  }
+                : {
+                    ...existing,
+                    isPaid: false,
+                    paymentMethod: undefined,
+                    paidAt: undefined,
+                    updatedAt: nowIso,
+                  },
+            );
+          }
+          return next;
+        });
       }
-      void markMergedBillPaymentInFirestore(paymentCode, method).catch((err) =>
+      const restoreSummary =
+        method === null ? buildMergedBillSummary(targetOrders, dishes) : null;
+      void markMergedBillPaymentInFirestore(
+        paymentCode,
+        method,
+        restoreSummary
+          ? {
+              id: paymentCode,
+              paymentCode,
+              customerName: restoreSummary.customerName,
+              roomOrAddress: restoreSummary.roomOrAddress,
+              phone: restoreSummary.phone,
+              orders: restoreSummary.orderRefs,
+              orderCount: restoreSummary.orderCount,
+              totalAmount: restoreSummary.payable,
+              dateFrom: restoreSummary.dateFrom,
+              dateTo: restoreSummary.dateTo,
+              isPaid: false,
+            }
+          : undefined,
+      ).catch((err) =>
         console.warn("[MergedBill] Cập nhật trạng thái bill gộp lỗi:", err),
       );
     },
-    [setMultipleOrdersPaymentStatus],
+    [setMultipleOrdersPaymentStatus, dishes],
   );
 
   const handleToggleQuickDelivered = async (date: string, order: OrderRow) => {

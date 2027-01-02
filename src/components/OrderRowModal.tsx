@@ -12,6 +12,7 @@ import {
   parseQuantityInput,
   normalizeOrderItems,
   calculateOrderTotal,
+  getTodayString,
 } from "@/lib/utils";
 import {
   X,
@@ -394,11 +395,14 @@ export default function OrderRowModal({
         updateOrderRow(editingRow.id, payload);
       }
     } else {
-      const createdOrder = addOrderRow({
-        ...payload,
-        id: draftOrderId || createDraftOrderId(),
-        createdAt: draftCreatedAt || new Date().toISOString(),
-      });
+      const createdOrder = addOrderRow(
+        {
+          ...payload,
+          id: draftOrderId || createDraftOrderId(),
+          createdAt: draftCreatedAt || new Date().toISOString(),
+        },
+        isQuickMode ? getTodayString() : undefined,
+      );
       if (createdOrder) {
         if (!isQuickMode && createdOrder.session && createdOrder.session !== selectedSession) {
           setSelectedSession(createdOrder.session);
